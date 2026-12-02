@@ -1,6 +1,8 @@
 # 依赖与构建产物：镜像内由 npm ci / next build 重新生成
 node_modules
+data
 .next
+.vercel
 out
 tsconfig.tsbuildinfo
 

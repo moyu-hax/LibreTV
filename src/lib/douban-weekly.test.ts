@@ -11,18 +11,16 @@ describe('isHotListId', () => {
 });
 
 describe('doubanWeeklyToItem', () => {
-  it('评分、封面（原生地址优先）、isTv 正确映射', () => {
+  it('读取移动端周榜的评分与封面，保留源站的图片分域', () => {
     const item = doubanWeeklyToItem(
       {
         id: 36808876,
         title: '奥德赛',
-        rating: 8.6,
-        cover_proxy: 'https://doubanio.viki.moe/view/photo/p1.jpg',
-        cover: 'https://img9.doubanio.com/view/photo/p1.jpg',
+        rating: { value: 8.6 },
+        cover_url: 'https://img9.doubanio.com/view/photo/p1.jpg',
       },
       false
     );
-    // 原生 doubanio 地址命中图片代理白名单并带 Referer 伪装，优先于 cover_proxy 镜像
     expect(item).toEqual({
       id: '36808876',
       title: '奥德赛',
@@ -32,20 +30,17 @@ describe('doubanWeeklyToItem', () => {
     });
   });
 
-  it('原生 cover 缺失时回退 cover_proxy，0 分不输出 rating', () => {
-    const item = doubanWeeklyToItem(
-      { id: 2, title: 'y', cover_proxy: 'https://doubanio.viki.moe/view/photo/p2.jpg' },
-      true
-    );
-    expect(item).toMatchObject({ cover: 'https://doubanio.viki.moe/view/photo/p2.jpg', isTv: true });
-    const zero = doubanWeeklyToItem({ id: 1, title: 'x', cover: 'c', rating: 0 }, true);
+  it('无评分或 0 分不输出 rating', () => {
+    const item = doubanWeeklyToItem({ id: 2, title: 'y', cover_url: 'c', rating: null }, true);
+    expect(item).toMatchObject({ isTv: true, rating: undefined });
+    const zero = doubanWeeklyToItem({ id: 1, title: 'x', cover_url: 'c', rating: { value: 0 } }, true);
     expect(zero).toMatchObject({ cover: 'c', isTv: true });
     expect(zero?.rating).toBeUndefined();
   });
 
   it('缺 id、标题或封面的脏数据丢弃', () => {
-    expect(doubanWeeklyToItem({ title: 'x', cover: 'c' }, false)).toBeUndefined();
-    expect(doubanWeeklyToItem({ id: 1, cover: 'c' }, false)).toBeUndefined();
+    expect(doubanWeeklyToItem({ title: 'x', cover_url: 'c' }, false)).toBeUndefined();
+    expect(doubanWeeklyToItem({ id: 1, cover_url: 'c' }, false)).toBeUndefined();
     expect(doubanWeeklyToItem({ id: 1, title: 'x' }, false)).toBeUndefined();
   });
 });

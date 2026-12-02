@@ -194,19 +194,20 @@ describe('订阅同步的 store 语义', () => {
   it('删除订阅：共享的直播源保留给其他订阅，独占的才移除', () => {
     const shared = 'https://live.example.com/shared.m3u';
     const exclusive = 'https://live.example.com/exclusive.m3u';
+    const manual = 'https://live.example.com/manual.m3u';
     store().applySubscriptionLive('https://a.example.com/list.json', [
       { name: '共享', url: shared },
       { name: '独占', url: exclusive },
     ]);
     store().applySubscriptionLive('https://b.example.com/list.json', [{ name: '共享', url: shared }]);
-    useAppStore.setState({ liveSelectedUrls: [shared, exclusive], liveFavorites: [exclusive] });
+    store().addLiveSubscription(manual, '手动');
+    useAppStore.setState({ liveSelectedUrls: [shared, exclusive, manual], liveFavorites: [exclusive] });
 
     store().removeSubscription('https://a.example.com/list.json');
     // 共享源保留（归属只剩 B），独占源随订阅移除；启用状态相应清理，收藏保留
-    expect(store().liveSubscriptions).toHaveLength(1);
-    expect(store().liveSubscriptions[0].url).toBe(shared);
+    expect(store().liveSubscriptions.map((s) => s.url)).toEqual([shared, manual]);
     expect(store().liveSubscriptions[0].fromSubscriptions).toEqual(['https://b.example.com/list.json']);
-    expect(store().liveSelectedUrls).toEqual([shared]);
+    expect(store().liveSelectedUrls).toEqual([shared, manual]);
     expect(store().liveFavorites).toContain(exclusive);
   });
 });
@@ -532,6 +533,17 @@ describe('音量放大设置项', () => {
     expect(store().volumeBoost).toBe(true);
     store().updateSettings({ volumeBoost: false });
     expect(store().volumeBoost).toBe(false);
+  });
+});
+
+describe('弹幕偏好迁移', () => {
+  it('v9 补齐可见性、弹幕类型和留白，同时保留既有设置', async () => {
+    const old = { enabled: true, opacity: 0.6, speed: 3, fontSize: 30 };
+    const { migrate, partialize } = useAppStore.persist.getOptions();
+    const expected = { ...old, visible: true, antiOverlap: true, marginTop: 0, marginBottom: 50, modes: [0, 1, 2] };
+    expect(await migrate!({ danmaku: old }, 9)).toMatchObject({ danmaku: expected });
+    expect(partialize!({ ...store(), danmaku: { ...store().danmaku, ...old } })).toMatchObject({ danmaku: expected });
+    expect(await migrate!({}, 9)).toMatchObject({ danmaku: store().danmaku });
   });
 });
 

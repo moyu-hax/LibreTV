@@ -6,6 +6,8 @@ import { ConfirmDialog } from './confirm-dialog';
 import { Dropdown, type DropdownOption } from './dropdown';
 import { Icon, type IconName } from './icon';
 import { LiveSourceManager } from './live-source-manager';
+import { DanmakuServicePanel } from './danmaku-service-panel';
+import { DoubanProxyPanel } from './douban-proxy-panel';
 import {
   HealthBadge,
   SearchInput,
@@ -46,7 +48,7 @@ import { describeParseStats } from '@/lib/tvbox-parser';
  */
 
 type PrimaryTab = 'sources' | 'prefs' | 'data';
-type SecondaryTab = 'vod' | 'live' | 'subs' | 'playback' | 'image' | 'home' | 'io';
+type SecondaryTab = 'vod' | 'live' | 'subs' | 'danmaku' | 'playback' | 'image' | 'home' | 'douban-proxy' | 'io';
 
 const PRIMARY_TABS: { id: PrimaryTab; label: string; icon: IconName }[] = [
   { id: 'sources', label: '源管理', icon: 'link' },
@@ -59,11 +61,13 @@ const SECONDARY_TABS: Record<PrimaryTab, { id: SecondaryTab; label: string }[]> 
     { id: 'vod', label: '点播源' },
     { id: 'live', label: '直播源' },
     { id: 'subs', label: '数据源订阅' },
+    { id: 'danmaku', label: '弹幕服务' },
   ],
   prefs: [
     { id: 'playback', label: '播放与过滤' },
     { id: 'image', label: '封面图加载' },
     { id: 'home', label: '首页与内容' },
+    { id: 'douban-proxy', label: '豆瓣代理' },
   ],
   data: [{ id: 'io', label: '配置导入导出' }],
 };
@@ -143,7 +147,9 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
       {current === 'playback' && <PlaybackPanel />}
       {current === 'image' && <ImagePanel />}
       {current === 'home' && <HomePanel />}
+      {current === 'douban-proxy' && <DoubanProxyPanel />}
       {current === 'subs' && <SourceSubscriptions />}
+      {current === 'danmaku' && <DanmakuServicePanel />}
       {current === 'io' && <ConfigIoPanel />}
     </Drawer>
   );
@@ -198,7 +204,7 @@ function TabRow<T extends string>({
                     active ? 'bg-surface-raised text-accent font-medium shadow-sm' : 'text-muted hover:text-content'
                   )
                 : cn(
-                    'px-2.5 py-1 text-xs',
+                    'px-1 sm:px-2.5 py-1 text-xs',
                     active ? 'bg-accent/10 text-accent font-medium' : 'text-muted hover:text-content hover:bg-hover'
                   )
             )}
@@ -513,8 +519,8 @@ function VodSourceRow({
         <TestBadge
           state={testState}
           onTest={onTest}
-          title="测试可用性（搜索耗时与结果量）"
-          badgeWhenOk={({ ms }) => `✓ ${ms}ms`}
+          title="测试接口可用性（读取影片目录首页）"
+          badgeWhenOk={({ ms }) => `可用 · ${ms}ms`}
         />
         {!isEnv &&
           (fromSubscription ? (
@@ -693,13 +699,13 @@ function ImagePanel() {
   const store = useAppStore();
   const mode = store.imageProxyMode;
   const description: Record<'direct' | 'proxy' | 'custom', string> = {
-    direct: '原站直连；豆瓣封面自动换公共镜像，仍失败回退内置代理。最省服务器流量',
-    proxy: '封面优先经本站服务器转发并伪装来源，失败自动回退公共镜像/直连。最稳定，消耗服务器流量',
-    custom: '使用你填写的模板转发封面图',
+    direct: '浏览器优先加载，失败时由本站转发',
+    proxy: '由本站转发，失败时由浏览器直接加载',
+    custom: '用自定义模板加载封面',
   };
   return (
     <section>
-      <SectionTitle title="封面图加载" />
+      <SectionTitle title="封面图加载" hint="首页豆瓣海报单独使用「豆瓣代理」中的图片线路。" />
       <div className="space-y-2">
         <SelectRow
           label="加载方式"
@@ -946,12 +952,9 @@ function SourceSubscriptions() {
       const { vodCount, liveCount, stats } = await syncSourceSubscription(url);
       // 如实说明跳过/截断情况，避免用户疑惑「配置里站点很多，为何只导入了个位数」
       const detail = describeParseStats(stats, { includeSamples: false });
-      const formatLabel =
-        stats?.format === 'tvbox'
-          ? '（TVBOX 配置）'
-          : stats?.format === 'source-catalog'
-            ? '（接口源列表）'
-            : '';
+      const formatLabel = {
+        libretv: '', tvbox: '（TVBOX 配置）', 'source-catalog': '（接口源列表）', 'apple-cms': '（单个点播源）',
+      }[stats?.format ?? 'libretv'];
       toast(`已同步 ${vodCount} 个点播源、${liveCount} 个直播源${formatLabel}${detail ? `；${detail}` : ''}`, 'success');
       setSubUrl('');
     } catch (err) {
@@ -1137,7 +1140,7 @@ function SourceSubscriptions() {
       <div className="flex gap-2 mb-2">
         <input
           className="input flex-1 min-w-0"
-          placeholder="订阅地址（LibreTV 源列表或 TVBOX 配置的 JSON URL）"
+          placeholder="订阅地址或 Apple CMS 点播接口地址"
           value={subUrl}
           onChange={(e) => setSubUrl(e.target.value)}
           onKeyDown={(e) => {

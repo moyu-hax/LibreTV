@@ -28,7 +28,7 @@ import { useAppStore, type SourceSubscription } from './store';
 import type { AuthStatusResponse, SourceListPayload } from './types';
 
 /**
- * applyEnvPresets 单测：覆盖「首屏未登录时预置订阅 401 静默失败，登录后补跑」这一修复路径。
+ * applyEnvPresets 单测：覆盖首屏和登录后补拉的预置源导入。
  * 补跑是否发生由 auth.tsx 负责，这里保证补跑本身是幂等且安全的。
  */
 
@@ -97,10 +97,12 @@ describe('applyEnvPresets', () => {
     expect(fetchSourceList).not.toHaveBeenCalled();
   });
 
-  it('预置订阅：拉取并导入源，写入订阅条目与 seen 标记', async () => {
+  it('匿名首屏不拉取订阅；登录后用新状态自动导入预置源', async () => {
     fetchSourceList.mockResolvedValue(payload);
 
-    await applyEnvPresets(status({ defaultSubscriptions: [{ url: SUB_URL, name: 'LibreTV-List' }] }));
+    await applyEnvPresets(status());
+    expect(fetchSourceList).not.toHaveBeenCalled();
+    await applyEnvPresets(status({ verified: true, defaultSubscriptions: [{ url: SUB_URL, name: 'LibreTV-List' }] }));
 
     expect(fetchSourceList).toHaveBeenCalledWith(SUB_URL);
     const s = useAppStore.getState();
@@ -120,7 +122,7 @@ describe('applyEnvPresets', () => {
     expect(useAppStore.getState().customAPIs).toHaveLength(payload.sources.length);
   });
 
-  it('登录前那次失败的典型形态（401）不会抛出，也不会留下半截数据', async () => {
+  it('导入时会话失效不会抛出，也不会留下半截数据', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fetchSourceList.mockRejectedValue(new Error('需要登录'));
 
@@ -397,13 +399,6 @@ describe('applyEnvPresets · 用户订阅自动刷新的触发条件', () => {
     seedDue();
     fetchSourceList.mockResolvedValue(payload);
     await applyEnvPresets(status({ verified: true }));
-    expect(fetchSourceList).toHaveBeenCalledTimes(1);
-  });
-
-  it('登录成功回调显式传 verified 可覆盖缓存里过期的 false', async () => {
-    seedDue();
-    fetchSourceList.mockResolvedValue(payload);
-    await applyEnvPresets(status(), { verified: true });
     expect(fetchSourceList).toHaveBeenCalledTimes(1);
   });
 });

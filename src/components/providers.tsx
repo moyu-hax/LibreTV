@@ -9,6 +9,7 @@ import { GlobalDownloadManager } from './download-manager';
 import { useAppStore, hydrateLiveProbeResults } from '@/lib/store';
 import { api, STATUS_QUERY_KEY } from '@/lib/client-api';
 import { applyEnvPresets } from '@/lib/subscription-sync';
+import { syncDanmakuProfile } from '@/lib/danmaku-profile';
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -19,6 +20,8 @@ export function Providers({ children }: { children: ReactNode }) {
         },
       })
   );
+
+  useEffect(syncDanmakuProfile, []);
 
   // store 配置了 skipHydration：等挂载后再读 localStorage，
   // 保证 hydration 阶段客户端与服务端渲染结果一致。
@@ -36,8 +39,7 @@ export function Providers({ children }: { children: ReactNode }) {
       })
       .then((d) => {
         // 预置数据（DEFAULT_SOURCES / DEFAULT_LIVE_SOURCES / DEFAULT_SUBSCRIPTIONS）
-        // 预置订阅要经鉴权接口拉取，首屏这次可能发生在登录之前而 401 静默失败；
-        // 登录成功后由 AuthProvider 再调一次 applyEnvPresets 补齐（函数幂等）
+        // 匿名首屏不含预置订阅，AuthProvider 会在登录后重新获取并导入。
         if (d) return applyEnvPresets(d);
       })
       .catch(() => {});

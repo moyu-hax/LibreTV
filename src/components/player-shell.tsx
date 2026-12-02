@@ -1,8 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Artplayer from 'artplayer';
 import Hls, { type HlsConfig } from 'hls.js';
+import { mountPlayerDanmaku } from './player-danmaku';
+import type { DanmakuComment } from '@/lib/types';
 
 import { PlaybackRecovery, describeHlsError } from '@/lib/playback-recovery';
 import { createHlsLoader } from '@/lib/hls-loader';
@@ -59,6 +62,10 @@ export interface PlayerSkipApi {
 interface PlayerShellProps {
   url: string;
   title: string;
+  comments?: DanmakuComment[];
+  danmakuControls: ReactNode;
+  danmakuPanel?: ReactNode;
+  onOpenDanmaku: () => void;
   adFilter: boolean;
   autoplayNext: boolean;
   /** 当前剧的跳过片段标记（父级按归一化剧名查好后传入，换集/换源不变） */
@@ -114,6 +121,10 @@ interface PlayerShellProps {
 export function PlayerShell({
   url,
   title,
+  comments,
+  danmakuControls,
+  danmakuPanel,
+  onOpenDanmaku,
   adFilter,
   autoplayNext,
   skipMark,
@@ -142,6 +153,9 @@ export function PlayerShell({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const artRef = useRef<any>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const danmakuRef = useRef<ReturnType<typeof mountPlayerDanmaku> | null>(null);
+  const [danmakuControlHost, setDanmakuControlHost] = useState<HTMLElement | null>(null);
+  const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null);
   const volumeBoostRef = useRef<VolumeBoostHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
@@ -152,14 +166,14 @@ export function PlayerShell({
   // 始终持有最新 props/回调，避免重建播放器
   const propsRef = useRef({
     url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
-    pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
+    pendingStart, onPendingStart, onPlayerApi, onRecordSegment, onOpenDanmaku,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
     onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode,
   });
   propsRef.current = {
     url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
-    pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
+    pendingStart, onPendingStart, onPlayerApi, onRecordSegment, onOpenDanmaku,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
     onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode,
@@ -555,6 +569,7 @@ export function PlayerShell({
       moreVideoAttr: { crossOrigin: 'anonymous', playsInline: true },
       // 上/下集放在播放键右侧：换集是看剧最高频的动作，不该让用户滚回页面下方找按钮
       controls: [
+        { name: 'danmaku', position: 'right', index: 25, html: '', mounted: setDanmakuControlHost },
         {
           name: 'prev-episode',
           index: 11,
@@ -583,6 +598,8 @@ export function PlayerShell({
       },
     });
     artRef.current = art;
+    danmakuRef.current = mountPlayerDanmaku(art, () => propsRef.current.onOpenDanmaku());
+    setPanelHost(art.template.$player);
 
     // 音量放大：起播后（src 已就绪）才挂 Web Audio 增益图，避免空 src / CORS 误判。
     // 默认关闭（设置项 volumeBoost）：不接入时完全不碰音频链路。
@@ -908,7 +925,7 @@ export function PlayerShell({
       // 松手后倍速永久卡在 3x；旧定时器句柄也会被覆盖成无法清除的幽灵触发
       if (isLongPress || longPressTimer) return;
       // 控制栏 / 设置面板上的长按不触发倍速（按住进度条拖动、长按倍速菜单项会误触）
-      if ((e.target as HTMLElement).closest?.('.art-controls, .art-settings')) return;
+      if ((e.target as HTMLElement).closest?.('.art-controls, .art-settings, dialog')) return;
       originalRate = art.video.playbackRate;
       longPressTimer = setTimeout(() => {
         if (art.video?.paused) return;
@@ -978,10 +995,22 @@ export function PlayerShell({
       // 播放页可能仍持有读取接口：销毁前显式置空，避免「记录当前」读到已销毁实例
       propsRef.current.onPlayerApi?.(null);
       art.destroy();
+      danmakuRef.current = null;
       artRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const plugin = danmakuRef.current;
+    if (!plugin) return;
+    // load(list) 是追加；无参 load() 才会清掉上一集的队列与画面。
+    void plugin.load();
+    if (comments?.length) {
+      // 插件会修改输入，且把 0 秒当作即时发送；不要污染查询缓存或把片头弹幕发到续播处。
+      void plugin.load(comments.map((c) => ({ ...c, time: c.time || 0.001 })));
+    }
+  }, [comments]);
 
   // —— 音量放大开关：播放中改设置即时生效，不必等重新起播 ——
   // 关闭走「单位增益直通」而不是拆链：createMediaElementSource 之后元素输出只走
@@ -1065,7 +1094,9 @@ export function PlayerShell({
 
   return (
     <div className="relative w-full h-full">
-      <div ref={containerRef} className="w-full h-full" style={{ WebkitTouchCallout: 'none' }} />
+      <div ref={containerRef} className="vod-player w-full h-full" style={{ WebkitTouchCallout: 'none' }} />
+      {danmakuControlHost && createPortal(danmakuControls, danmakuControlHost)}
+      {panelHost && danmakuPanel && createPortal(danmakuPanel, panelHost)}
       {showPoster && !error && (
         <div
           className="absolute inset-0 bg-black pointer-events-none"

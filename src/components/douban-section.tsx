@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 import { useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import type { DoubanItem } from '@/lib/types';
+import { activeDoubanDataRoute } from '@/lib/douban-proxy';
 import {
   MOVIE_TAGS,
   TV_TAGS,
@@ -17,12 +18,13 @@ import { DoubanCard } from './video-card';
 
 const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
-/** 首页推荐区：数据源由设置决定（豆瓣热门 / Bangumi 新番放送 / 影视热榜），二选一展示 */
+/** 先恢复本机偏好，避免刷新时向未选中的默认线路多发一次请求。 */
 export function RecommendSection({ onPick }: { onPick: (title: string) => void }) {
+  const hydrated = useSyncExternalStore(useAppStore.persist.onFinishHydration, useAppStore.persist.hasHydrated, () => false);
   const doubanEnabled = useAppStore((s) => s.doubanEnabled);
   const recommendSource = useAppStore((s) => s.recommendSource);
 
-  if (!doubanEnabled) return null;
+  if (!hydrated || !doubanEnabled) return null;
   if (recommendSource === 'bangumi') return <BangumiView onPick={onPick} />;
   if (recommendSource === 'hot-list') return <HotListView onPick={onPick} />;
   return <DoubanView onPick={onPick} />;
@@ -34,6 +36,7 @@ export function RecommendSection({ onPick }: { onPick: (title: string) => void }
  * 空页/完全重复页停止；下一页失败时保留现有卡片，用户可以重试。
  */
 function DoubanView({ onPick }: { onPick: (title: string) => void }) {
+  const route = activeDoubanDataRoute(useAppStore((s) => s.doubanDataProxy));
   const rawCategories = useAppStore((s) => s.doubanCategories);
   // 编辑中的空名称/空标签条目不会进入首页；填完即自动生效
   const categories = useMemo(() => normalizeDoubanCategories(rawCategories), [rawCategories]);
@@ -59,9 +62,9 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
   }, [custom, categories, activeId]);
 
   const query = useInfiniteQuery({
-    queryKey: ['douban-scroll', type, tag, RECOMMEND_PAGE_SIZE],
+    queryKey: ['douban-scroll', type, tag, RECOMMEND_PAGE_SIZE, route],
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => api.douban(type, tag, pageParam, RECOMMEND_PAGE_SIZE, signal),
+    queryFn: ({ pageParam, signal }) => api.douban(type, tag, pageParam, RECOMMEND_PAGE_SIZE, route, signal),
     getNextPageParam: (last, pages, offset) => nextRecommendationOffset(last, pages, offset),
     retry: false,
   });
@@ -154,7 +157,7 @@ function DoubanView({ onPick }: { onPick: (title: string) => void }) {
       ) : (
         <div data-recommendation-grid className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
           {items.map((item) => (
-            <DoubanCard key={item.id} item={item} onClick={() => onPick(item.title)} />
+            <DoubanCard key={item.id} item={item} doubanPoster onClick={() => onPick(item.title)} />
           ))}
         </div>
       )}
@@ -231,13 +234,15 @@ const HOT_LISTS = [
   { id: 'baidu_teleplay', label: '百度热播剧' },
 ];
 
-/** 影视热榜（60s API）：豆瓣五个周榜 + 百度热播剧，chips 切换 */
+/** 影视热榜：豆瓣五个周榜 + 百度热播剧，chips 切换 */
 function HotListView({ onPick }: { onPick: (title: string) => void }) {
   const [listId, setListId] = useState(HOT_LISTS[0].id);
+  const preference = useAppStore((s) => s.doubanDataProxy);
+  const route = listId === 'baidu_teleplay' ? undefined : activeDoubanDataRoute(preference);
 
   const query = useQuery({
-    queryKey: ['hot-list', listId],
-    queryFn: ({ signal }) => api.hotList(listId, signal),
+    queryKey: ['hot-list', listId, route],
+    queryFn: ({ signal }) => api.hotList(listId, route, signal),
   });
 
   const items = query.data?.items ?? [];
@@ -259,7 +264,7 @@ function HotListView({ onPick }: { onPick: (title: string) => void }) {
       ) : (
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
           {items.map((item) => (
-            <DoubanCard key={item.id} item={item} onClick={() => onPick(item.title)} />
+            <DoubanCard key={item.id} item={item} doubanPoster={listId !== 'baidu_teleplay'} onClick={() => onPick(item.title)} />
           ))}
         </div>
       )}

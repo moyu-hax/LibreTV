@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cmsApiUrl,
   extractEpisodesFromPlayUrl,
   extractM3u8FromText,
   filterAdultResults,
@@ -13,6 +14,22 @@ import {
 } from './cms-parser';
 
 const source = { key: 'test', name: '测试源', url: 'https://api.example.com/provide/vod' };
+
+describe('cmsApiUrl', () => {
+  const copied = `${source.url}?channel=a%2Fb&ac=list&pg=9&wd=old&ids=8#top`;
+
+  it('搜索替换旧动作和分页，保留接口参数，关键词只编码一次', () => {
+    const url = new URL(cmsApiUrl(copied, { ac: 'videolist', pg: '1', wd: '斗罗大陆 & 外传' }));
+    expect([...url.searchParams]).toEqual([['channel', 'a/b'], ['ac', 'videolist'], ['pg', '1'], ['wd', '斗罗大陆 & 外传']]);
+    expect(url.hash).toBe('');
+  });
+
+  it('详情不沿用搜索词或页码；裸地址和尾随问号得到同一请求', () => {
+    const detail = { ac: 'videolist', ids: '12' };
+    expect(cmsApiUrl(copied, detail)).toBe(`${source.url}?channel=a%2Fb&ac=videolist&ids=12`);
+    expect(cmsApiUrl(`${source.url}?`, detail)).toBe(cmsApiUrl(source.url, detail));
+  });
+});
 
 describe('parseSearchList', () => {
   it('解析标准搜索响应并补齐源信息', () => {

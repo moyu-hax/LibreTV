@@ -1,5 +1,9 @@
 'use client';
 
+import type { DanmakuResponse, DanmakuWork, DanmakuEpisode, DanmakuSelection } from './types';
+import type { DanmakuServiceConfig } from './danmaku-config';
+import type { DoubanDataRoute } from './douban-proxy';
+
 import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult } from './types';
 
 /**
@@ -105,6 +109,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+function requestDanmaku<T>(params: URLSearchParams, config: DanmakuServiceConfig | null, signal: AbortSignal) {
+  return request<T>(`/api/danmaku?${params}`, config ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config), signal,
+  } : { signal });
+}
+
 export const api = {
   status: () => request<AuthStatusResponse>('/api/status'),
 
@@ -145,6 +155,21 @@ export const api = {
     const sp = new URLSearchParams({ id, source: JSON.stringify(source) });
     return request<VideoDetail>(`/api/detail?${sp.toString()}`, { signal });
   },
+
+  danmaku: async (title: string, year: string, episode: number, config: DanmakuServiceConfig | null, signal: AbortSignal, manual?: DanmakuSelection): Promise<DanmakuResponse> => {
+    if (manual) {
+      const params = new URLSearchParams({ action: 'comments', id: String(manual.episodeId) });
+      const { comments } = await requestDanmaku<Pick<DanmakuResponse, 'comments'>>(params, config, signal);
+      return { match: { title: manual.title, episode: manual.episode }, comments };
+    }
+    const sp = new URLSearchParams({ title, year, episode: String(episode) });
+    return requestDanmaku<DanmakuResponse>(sp, config, signal);
+  },
+
+  danmakuWorks: (title: string, config: DanmakuServiceConfig | null, signal: AbortSignal) =>
+    requestDanmaku<{ works: DanmakuWork[] }>(new URLSearchParams({ action: 'search', title }), config, signal),
+  danmakuEpisodes: (workId: number, config: DanmakuServiceConfig | null, signal: AbortSignal) =>
+    requestDanmaku<{ episodes: DanmakuEpisode[] }>(new URLSearchParams({ action: 'episodes', id: String(workId) }), config, signal),
 
   /**
    * 批量画质探测（NDJSON 流式）：展开来源面板时逐条回调，先到的源先显示画质。
@@ -196,17 +221,17 @@ export const api = {
     }
   },
 
-  douban: (type: 'movie' | 'tv', tag: string, pageStart: number, pageSize: number, signal?: AbortSignal) => {
-    const sp = new URLSearchParams({ type, tag, pageStart: String(pageStart), pageSize: String(pageSize) });
+  douban: (type: 'movie' | 'tv', tag: string, pageStart: number, pageSize: number, route: DoubanDataRoute, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ type, tag, pageStart: String(pageStart), pageSize: String(pageSize), ...route });
     return request<DoubanResponse>(`/api/douban?${sp.toString()}`, { signal });
   },
 
   /** Bangumi 每日放送（免 key），首页推荐的另一数据源 */
   bangumiCalendar: (signal?: AbortSignal) => request<BangumiCalendarResponse>('/api/bangumi/calendar', { signal }),
 
-  /** 影视热榜（60s API 免 key）：豆瓣周榜五个类目 + 百度热播剧 */
-  hotList: (id: string, signal?: AbortSignal) => {
-    const sp = new URLSearchParams({ id });
+  /** 影视热榜：豆瓣五个周榜 + 百度热播剧 */
+  hotList: (id: string, route?: DoubanDataRoute, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ id, ...route });
     return request<DoubanResponse>(`/api/hot-list?${sp.toString()}`, { signal });
   },
 
@@ -221,7 +246,7 @@ export const api = {
     }
   },
 
-  /** 点播源探活：以搜索 "test" 的耗时与结果量衡量可用性 */
+  /** 点播源探活：返回目录首页的响应耗时与本页条数 */
   testSource: (url: string) =>
     request<{ ok: boolean; ms: number; count?: number; error?: string }>('/api/source/test', {
       method: 'POST',

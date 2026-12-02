@@ -45,6 +45,22 @@ export interface VideoDetail {
   videoInfo: VideoInfo;
 }
 
+export interface DanmakuComment {
+  text: string;
+  time: number;
+  mode: 0 | 1 | 2;
+  color: string;
+}
+
+export interface DanmakuResponse {
+  match: { title: string; episode: string } | null;
+  comments: DanmakuComment[];
+}
+
+export interface DanmakuWork { id: number; title: string; year?: string; count?: number }
+export interface DanmakuEpisode { id: number; title: string; number: number | null }
+export interface DanmakuSelection { workId: number; title: string; episodeId: number; episode: string }
+
 export interface DoubanItem {
   id: string;
   title: string;
@@ -212,7 +228,7 @@ export type SubscriptionSkipReason =
 /** 订阅解析统计：说明跳过与截断情况，用于导入结果提示 */
 export interface SubscriptionParseStats {
   /** 识别出的订阅格式 */
-  format: 'libretv' | 'tvbox' | 'source-catalog';
+  format: 'libretv' | 'tvbox' | 'source-catalog' | 'apple-cms';
   /** 被跳过的条目总数 */
   skipped: number;
   /** 跳过原因分类计数 */
@@ -226,8 +242,7 @@ export interface SubscriptionParseStats {
 /**
  * 远程订阅解析结果。
  * `sources` 为点播源（Apple CMS 采集站），`liveSources` 为直播源（M3U + 可选 EPG）。
- * 兼容三种订阅格式：LibreTV-SourceList JSON、TVBOX 配置 JSON（`sites` / `lives`）、
- * 接口目录（裸数组 `{name, baseUrl, enabled}`，仅点播）。
+ * 兼容 LibreTV 源列表、TVBOX 配置、接口目录及单个 Apple CMS 点播接口。
  * 老格式订阅只有 `sources`，此时 `liveSources` 为空数组。
  */
 export interface SourceListPayload {

@@ -66,6 +66,26 @@ beforeEach(() => {
 });
 
 describe('GET /api/source-list', () => {
+  it('粘贴 Apple CMS 接口只导入请求地址，不导入返回列表里的影片或链接', async () => {
+    state.body = { code: 1, pagecount: 1, list: [{ vod_id: 39814, vod_name: '斗罗大陆', url: 'https://other.example/show' }] };
+    const url = 'https://cms.example.com/api.php/provide/vod';
+    const res = await GET(makeRequest(`${url}?channel=tv&ac=list&pg=3`));
+    expect(res.status).toBe(200);
+    expect(await readJson(res)).toMatchObject({
+      sources: [{ name: 'cms.example.com', url: `${url}?channel=tv` }], liveSources: [], stats: { format: 'apple-cms' },
+    });
+  });
+
+  it('同样的影片列表托管为静态 JSON 时，不冒充可以搜索的接口', async () => {
+    state.body = { code: 1, list: [{ vod_id: 1, vod_name: '片名' }] };
+    expect((await GET(makeRequest())).status).toBe(400);
+  });
+
+  it('看似 CMS 的地址返回错误时不导入', async () => {
+    state.body = { code: 0, msg: '接口关闭', list: [] };
+    expect((await GET(makeRequest('https://cms.example.com/api.php/provide/vod'))).status).toBe(400);
+  });
+
   it('TVBOX 配置：导入直连类条目并透传跳过统计', async () => {
     state.body = {
       sites: [

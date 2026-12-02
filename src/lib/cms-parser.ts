@@ -17,6 +17,23 @@ export function cmsRequestHeaders(): Record<string, string> {
   return { ...UA_HEADERS };
 }
 
+/** 保留采集站自带的参数；从浏览器复制的旧关键词、页码和影片 ID 不属于下一次请求。 */
+export function cmsApiUrl(base: string, params: Record<string, string>): string {
+  const url = new URL(base);
+  url.hash = '';
+  for (const key of ['ac', 'wd', 'pg', 'ids']) url.searchParams.delete(key);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.href;
+}
+
+/** 目录必须是 CMS 影片列表；HTTP 200 的错误对象不代表接口可用。 */
+export function isCmsCatalogPage(data: unknown): data is { list: unknown[] } {
+  if (!data || typeof data !== 'object' || !('list' in data) || !Array.isArray(data.list)) return false;
+  if ('code' in data && !['1', '200'].includes(String(data.code))) return false;
+  if (!data.list.length) return 'pagecount' in data || 'code' in data;
+  return data.list.some((item) => item?.vod_id != null && typeof item.vod_name === 'string');
+}
+
 /** 搜索响应 → 统一结果列表 */
 export function parseSearchList(
   data: unknown,

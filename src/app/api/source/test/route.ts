@@ -2,11 +2,11 @@ import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
 import { fetchUpstream } from '@/lib/fetch-utils';
-import { parseSearchList } from '@/lib/cms-parser';
+import { cmsApiUrl, cmsRequestHeaders, isCmsCatalogPage } from '@/lib/cms-parser';
 
 export const runtime = 'nodejs';
 
-/** 点播源探活：以搜索 "test" 的响应耗时与结果量衡量可用性 */
+/** 用轻量目录首页测活，不让任一固定关键词的命中数代表片库是否可用。 */
 export async function POST(req: Request) {
   const guarded = guardRequest(req);
   if (guarded) return guarded;
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   let url = '';
   try {
     const body = (await req.json()) as { url?: string };
-    url = (body.url || '').trim().replace(/\/+$/, '');
+    url = (body.url || '').trim();
   } catch {
     return NextResponse.json({ error: '请求格式错误' }, { status: 400 });
   }
@@ -29,17 +29,17 @@ export async function POST(req: Request) {
 
   const start = Date.now();
   try {
-    const res = await fetchUpstream(`${url}?ac=videolist&wd=test`, {
+    const res = await fetchUpstream(cmsApiUrl(url, { ac: 'list', pg: '1' }), {
       timeoutMs: 6000,
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36', Accept: 'application/json' },
+      headers: cmsRequestHeaders(),
     });
     const ms = Date.now() - start;
     if (!res.ok) {
       return NextResponse.json({ ok: false, ms, error: `HTTP ${res.status}` });
     }
     const data = await res.json();
-    const list = parseSearchList(data, { key: 'test', name: 'test', url });
-    return NextResponse.json({ ok: true, ms, count: list.length });
+    if (!isCmsCatalogPage(data)) return NextResponse.json({ ok: false, ms, error: '接口未返回有效的影片目录' });
+    return NextResponse.json({ ok: true, ms, count: data.list.length });
   } catch (err) {
     return NextResponse.json({
       ok: false,

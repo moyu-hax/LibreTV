@@ -15,29 +15,18 @@ interface SmartImageProps {
   onExhausted?: () => void;
 }
 
-/**
- * 带降级链的封面图组件：direct 模式按 buildImageCandidates 的顺序加载，
- * onError 逐级回退（豆瓣图：直连 → 公共镜像 → 内置代理）；
- * 全部失败后触发 onExhausted 并停止渲染，由调用方展示占位图。
- * referrerPolicy=no-referrer：不向图床暴露来源页，规避部分站点的 Referer 校验。
- */
-export function SmartImage({
-  url,
-  mode,
-  customProxy = '',
-  alt,
-  className,
-  loading = 'lazy',
-  onExhausted,
-}: SmartImageProps) {
+export function SmartImage({ url, mode, customProxy = '', ...props }: SmartImageProps) {
   const candidates = buildImageCandidates(url, mode, customProxy);
+  return <CandidateImage key={JSON.stringify(candidates)} candidates={candidates} {...props} />;
+}
+
+/** 调用方按候选地址设 key；换线后从新线路的第一张图重试，包括之前已失败的海报。 */
+export function CandidateImage({ candidates, alt, className, loading = 'lazy', onExhausted }:
+  Pick<SmartImageProps, 'alt' | 'className' | 'loading' | 'onExhausted'> & { candidates: string[] }) {
   const [idx, setIdx] = useState(0);
 
-  // 地址或加载方式变化时重置降级进度
-  useEffect(() => setIdx(0), [url, mode, customProxy]);
   useEffect(() => {
     if (idx >= candidates.length) onExhausted?.();
-    // 候选数组随 url/mode 变化，length 是充分的稳定信号
   }, [idx, candidates.length, onExhausted]);
 
   const src = candidates[idx];

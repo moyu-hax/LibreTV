@@ -6,6 +6,7 @@ COPY package.json package-lock.json* ./
 RUN npm ci --no-audit --no-fund
 
 COPY . .
+ARG NEXT_PUBLIC_BUSUANZI_ENABLED
 ENV DOCKER_BUILD=1
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build

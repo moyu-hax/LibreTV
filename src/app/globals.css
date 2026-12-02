@@ -185,6 +185,46 @@ body {
   }
 }
 
+/* 点播弹幕只读，开关和设置在 ArtPlayer 控制栏，无需插件自带的发送栏。 */
+.vod-player .artplayer-plugin-danmuku {
+  display: none;
+}
+.dm-control { @apply inline-flex items-center justify-center self-stretch rounded-sm text-white/90 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-300; }
+.dm-glyph { @apply inline-flex h-5 w-6 items-center justify-center rounded border-[1.5px] border-current text-[13px] font-bold leading-none; }
+.dm-control[aria-pressed='false'] .dm-glyph { text-decoration: line-through; }
+.dm-control[aria-pressed='true'] .dm-glyph { @apply bg-emerald-400/15 text-emerald-300; }
+.art-video-player .dm-control svg { fill: none; }
+
+/* dialog 位于播放器的全屏子树和浏览器顶层：小屏底部抽屉不受视频框裁切。 */
+.danmaku-panel {
+  @apply fixed inset-auto bottom-4 right-4 m-0 w-80 max-w-full overflow-hidden rounded-lg border border-white/15 bg-neutral-900 p-0 text-left text-sm leading-normal text-neutral-100 shadow-2xl;
+  max-height: calc(100dvh - 2rem);
+  color-scheme: dark;
+  cursor: auto;
+  user-select: text;
+}
+.danmaku-panel::backdrop { background: rgb(0 0 0 / 0.16); }
+.danmaku-panel.danmaku-picker { @apply inset-0 m-auto w-[38rem]; }
+.danmaku-picker::backdrop { background: rgb(0 0 0 / 0.45); }
+.art-video-player .danmaku-panel svg { fill: none; }
+.danmaku-panel :focus-visible { @apply outline outline-2 -outline-offset-2 outline-emerald-300; }
+.dm-tool { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-md text-neutral-300 hover:bg-white/10 hover:text-white disabled:opacity-40; }
+.dm-action { @apply inline-flex min-h-8 items-center gap-1.5 text-xs font-medium text-emerald-300 hover:text-emerald-100; }
+.dm-choice { @apply rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs leading-5 hover:bg-white/10 disabled:cursor-default; }
+.dm-choice[aria-pressed='true'] { @apply border-emerald-400/45 bg-emerald-400/15 text-emerald-200; }
+.dm-switch {
+  @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-neutral-600 transition-colors checked:bg-emerald-600;
+}
+.dm-switch::before { content: ''; @apply absolute left-0.5 top-0.5 size-4 rounded-full bg-white transition-transform; }
+.dm-switch:checked::before { @apply translate-x-4; }
+@media (max-width: 639px) {
+  .danmaku-panel, .danmaku-panel.danmaku-picker {
+    @apply inset-x-0 bottom-0 top-auto m-0 w-full rounded-b-none;
+    max-height: 82dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
 /*
  * 播放器控制条在窄屏没有多余横向空间：
  * 上/下集控件会把右侧的「网页全屏」「全屏」挤出可视区（手机上表现为图标显示不全）。
@@ -192,7 +232,11 @@ body {
  * 切集在任何情况下都还能用播放器下方的按钮。
  */
 @media (max-width: 640px) {
-  /* 竖屏空间只够放「播放 + 时间 + 设置 + 网页全屏 + 全屏」：
+  .vod-player .art-video-player {
+    --art-settings-max-height: calc(100% - var(--art-control-height));
+  }
+
+  /* 竖屏保留播放、时间、弹幕、设置和全屏：
      音量交给系统按键，截图与画中画在手机上很少用，一并收起，
      保证最右侧的全屏按钮完整可见 */
   .art-control-prev-episode,
@@ -207,6 +251,16 @@ body {
   .art-control-time {
     font-size: 11px;
     padding: 0 2px;
+  }
+
+  /* 只读弹幕没有发送栏，不必为它留 20px。长片的时间文本优先收缩，不挤掉右侧按钮。 */
+  .vod-player .art-video-player .art-controls .art-controls-center { padding-inline: 0; }
+  .vod-player .art-controls-left { min-width: 0; }
+  .vod-player .art-video-player .art-controls .art-control-time {
+    @apply block min-w-0 shrink truncate;
+    line-height: var(--art-control-height);
+    font-size: 11px !important;
+    padding-inline: 2px !important;
   }
 
   /* 默认每个图标 46px，竖屏下收到 40px —— 省出的宽度正好让最后一个全屏按钮不贴边 */

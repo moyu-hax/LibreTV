@@ -22,7 +22,7 @@ describe('subjectToItem', () => {
     expect(item).toEqual({
       id: '123',
       title: '中文名',
-      cover: 'https://lain.bgm.tv/pic/cover/l/1.jpg',
+      cover: 'https://img.doubanio.cmliussss.net/pic/cover/l/1.jpg',
       rating: '8.8',
       isTv: true,
     });
@@ -35,7 +35,7 @@ describe('subjectToItem', () => {
       images: { medium: 'https://lain.bgm.tv/pic/cover/m/2.jpg' },
       rating: { score: 0 },
     });
-    expect(item).toMatchObject({ title: 'Fallback', cover: 'https://lain.bgm.tv/pic/cover/m/2.jpg' });
+    expect(item).toMatchObject({ title: 'Fallback', cover: 'https://img.doubanio.cmliussss.net/pic/cover/m/2.jpg' });
     expect(item?.rating).toBeUndefined();
   });
 

@@ -20,22 +20,13 @@ export default function ErrorPage({
   }, [error]);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <main className="flex-1 flex items-center justify-center px-4">
-        <ErrorState
-          message="页面出了点问题，请重试。若持续失败请返回首页。"
-          onRetry={reset}
-          retryLabel="重试"
-        />
-      </main>
-      <footer className="border-t border-line py-4">
-        <p className="text-center text-xs text-faint">
-          问题持续存在？{' '}
-          <Link href="/" className="hover:text-accent">
-            返回首页
-          </Link>
-        </p>
-      </footer>
-    </div>
+    <main className="flex flex-1 flex-col items-center justify-center px-4">
+      <ErrorState
+        message="页面出了点问题，请重试。若持续失败请返回首页。"
+        onRetry={reset}
+        retryLabel="重试"
+      />
+      <Link href="/" className="text-xs text-faint hover:text-accent">返回首页</Link>
+    </main>
   );
 }

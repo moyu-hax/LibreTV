@@ -7,6 +7,9 @@ import { SESSION_COOKIE, signSession } from '@/lib/auth';
  * 上游一律用 mock fetch，不产生真实网络请求。
  */
 
+// fetch 已模拟，预检也应在本地解析测试域名，不依赖系统 DNS 的超时。
+vi.mock('node:dns/promises', () => ({ default: { lookup: async () => [{ address: '203.0.113.10', family: 4 }] } }));
+
 const MASTER = [
   '#EXTM3U',
   '#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="hvc1.1.6.L93.B0,mp4a.40.2"',

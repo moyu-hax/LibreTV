@@ -5,7 +5,7 @@ import { isPasswordConfigured, sessionFromCookieHeader } from './auth';
 export function guardRequest(req: Request): NextResponse | null {
   if (!isPasswordConfigured()) {
     return NextResponse.json(
-      { error: '服务器未设置 PASSWORD 环境变量' },
+      { error: '站点尚未设置 PASSWORD 环境变量' },
       { status: 503 }
     );
   }

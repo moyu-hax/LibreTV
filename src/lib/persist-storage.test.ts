@@ -70,6 +70,20 @@ afterEach(() => {
 });
 
 describe('多标签配置持久化', () => {
+  it('旧配置的两条豆瓣线路默认腾讯云；分别保存并在重新打开后恢复', async () => {
+    const a = await openTab();
+    const defaults = { mode: 'cmliu-tencent', customUrl: '' };
+    expect(a.store.getState()).toMatchObject({ doubanDataProxy: defaults, doubanImageProxy: defaults });
+    const data = { mode: 'custom', customUrl: 'https://data.example/?url=' } as const;
+    const image = { mode: 'server', customUrl: '' } as const;
+    a.store.getState().updateSettings({ doubanDataProxy: data });
+    expect(a.store.getState().doubanImageProxy).toEqual(defaults);
+    a.store.getState().updateSettings({ doubanImageProxy: image });
+    a.flush();
+    const reopened = await openTab();
+    expect(reopened.store.getState()).toMatchObject({ doubanDataProxy: data, doubanImageProxy: image });
+  });
+
   it('未收到 storage 通知的旧标签更新健康度，不覆盖另一标签新增的源', async () => {
     const a = await openTab();
     const b = await openTab();

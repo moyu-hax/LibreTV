@@ -18,6 +18,9 @@ const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) =
 import { EmptyState, LoadingState, Spinner } from '@/components/states';
 import { SwitchSourceModal } from '@/components/switch-source';
 import { SkipMarkPanel } from '@/components/skip-mark-panel';
+import { DanmakuPanel } from '@/components/danmaku-panel';
+import { useDanmakuProfile } from '@/lib/danmaku-profile';
+import type { DanmakuSelection } from '@/lib/types';
 import {
   endingTailSeconds,
   skipMarkKey,
@@ -71,6 +74,8 @@ function WatchContent() {
   const [reversed, setReversed] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [skipPanelOpen, setSkipPanelOpen] = useState(false);
+  const [danmakuOpen, setDanmakuOpen] = useState(false);
+  const [manualMatches, setManualMatches] = useState<Record<string, DanmakuSelection | undefined>>({});
   // 播放器对外暴露的精确时间读取接口（「记录当前」用），随播放器卸载置空
   const playerApiRef = useRef<PlayerSkipApi | null>(null);
   // 播放框：小屏「跳过标记」抽屉要按它的底边算剩余高度，避免压住画面
@@ -134,6 +139,27 @@ function WatchContent() {
     if (episodes.length > 0) return Math.min(Math.max(indexParam, 0), episodes.length - 1);
     return indexParam;
   }, [episodes, indexParam]);
+
+  const waitingForDetail = Boolean(vodId) && detailQuery.isPending;
+  const danmakuTitle = detailQuery.data?.videoInfo.title || titleParam;
+  const danmakuYear = detailQuery.data?.videoInfo.year || '';
+  const danmakuEpisode = currentIndex + 1;
+  const { config: danmakuConfig, revision } = useDanmakuProfile();
+  const danmakuScope = JSON.stringify([revision, sourceKey, vodId || directUrl, currentIndex]);
+  const manual = manualMatches[danmakuScope];
+  const danmakuShowing = store.danmaku.enabled && store.danmaku.visible;
+  const canLoadDanmaku = Boolean(store.danmaku.enabled && currentUrl && source && verified && !waitingForDetail && (manual || danmakuTitle));
+  const danmakuQuery = useQuery({
+    // 关闭、换集或改匹配都脱离旧请求。仅隐藏弹幕时保留数据与当前查询。
+    queryKey: canLoadDanmaku ? ['danmaku', revision, danmakuTitle, danmakuYear, danmakuEpisode, manual?.episodeId ?? 'auto'] : ['danmaku', 'off'],
+    queryFn: ({ signal }) => api.danmaku(danmakuTitle, danmakuYear, danmakuEpisode, danmakuConfig, signal, manual),
+    enabled: canLoadDanmaku, staleTime: 30 * 60_000, retry: false,
+  });
+  const match = danmakuQuery.data?.match;
+  const commentCount = match ? danmakuQuery.data?.comments.length : undefined;
+  const danmakuStatus = danmakuQuery.isFetching ? (manual ? '正在加载所选弹幕…' : `正在匹配第 ${danmakuEpisode} 集弹幕…`)
+    : danmakuQuery.isError ? danmakuQuery.error.message : waitingForDetail ? '正在读取剧集信息…'
+    : !manual && !danmakuTitle ? '缺少片名，可手动匹配' : match ? `${match.title} · ${match.episode}` : '未匹配到本集弹幕';
 
   // 跳过片段按剧名记忆：换集不变，换源到同名资源也能命中。
   // 标题缺失（直连链接）时退回 source:vodId，至少保证本源本片可用。
@@ -265,7 +291,7 @@ function WatchContent() {
 
   if (!verified) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="flex flex-1 items-center justify-center">
         <p className="text-faint text-sm">等待访问验证...</p>
       </div>
     );
@@ -273,7 +299,7 @@ function WatchContent() {
 
   if (!source) {
     return (
-      <div className="min-h-screen flex items-center justify-center px-4">
+      <div className="flex flex-1 items-center justify-center px-4">
         <div className="text-center max-w-md">
           <h1 className="text-content font-medium mb-2">点播源不存在</h1>
           <p className="text-sm text-muted mb-4">
@@ -286,7 +312,7 @@ function WatchContent() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="flex flex-1 flex-col">
       <header className="sticky top-0 z-40 bg-surface/90 backdrop-blur border-b border-line">
         <div className="max-w-7xl mx-auto px-3 sm:px-4 h-14 flex items-center gap-1.5 sm:gap-3">
           <BackButton />
@@ -333,6 +359,26 @@ function WatchContent() {
                 <PlayerShell
                   url={currentUrl}
                   title={videoTitle}
+                  comments={danmakuQuery.data?.comments}
+                  danmakuControls={<>
+                    <button type="button" className="dm-control w-8" aria-label="弹幕" aria-pressed={danmakuShowing}
+                      title={danmakuShowing ? '关闭弹幕' : '开启弹幕'}
+                      onClick={() => store.updateSettings({ danmaku: { ...store.danmaku, enabled: !danmakuShowing, visible: true } })}>
+                      <span aria-hidden="true" className="dm-glyph">弹</span>
+                    </button>
+                    <button type="button" className="dm-control w-6" aria-label="弹幕设置" title="弹幕设置" aria-haspopup="dialog"
+                      aria-expanded={danmakuOpen} onClick={() => setDanmakuOpen(true)}>
+                      <Icon name="chevronDown" className="size-3.5 rotate-180" />
+                    </button>
+                  </>}
+                  onOpenDanmaku={() => setDanmakuOpen(true)}
+                  danmakuPanel={danmakuOpen && (
+                    <DanmakuPanel key={danmakuScope} title={danmakuTitle} episode={danmakuEpisode} manual={manual}
+                      status={danmakuStatus} count={commentCount}
+                      loading={danmakuQuery.isFetching} canReload={canLoadDanmaku} onReload={() => void danmakuQuery.refetch()}
+                      onMatch={(selection) => setManualMatches((prev) => ({ ...prev, [danmakuScope]: selection }))}
+                      onClose={() => setDanmakuOpen(false)} />
+                  )}
                   adFilter={store.adFilter}
                   autoplayNext={store.autoplayNext}
                   skipMark={skipMark}
@@ -407,16 +453,21 @@ function WatchContent() {
                   <span className="ml-1 inline-block size-1.5 rounded-full bg-faint" aria-label="本剧跳过已关闭" />
                 )}
               </button>
-              <label className="flex items-center gap-1.5 text-xs text-muted ml-auto cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="h-3.5 w-3.5 accent-[#2563eb]"
-                  checked={store.autoplayNext}
-                  onChange={(e) => store.updateSettings({ autoplayNext: e.target.checked })}
-                />
+              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+                <input type="checkbox" className="h-3.5 w-3.5 accent-[#2563eb]" checked={store.autoplayNext}
+                  onChange={(e) => store.updateSettings({ autoplayNext: e.target.checked })} />
                 自动连播
               </label>
             </div>
+
+            {store.danmaku.enabled && currentUrl && (
+              <div className="mt-2 flex items-center gap-2 text-xs text-muted" role="status">
+                {danmakuQuery.isFetching && <Spinner size="sm" />}
+                <span className="min-w-0 break-words">{manual && '手动匹配 · '}{danmakuStatus}
+                  {commentCount !== undefined && !danmakuQuery.isFetching && !danmakuQuery.isError && (commentCount ? ` · ${commentCount} 条弹幕` : ' · 暂无弹幕')}
+                </span>
+              </div>
+            )}
 
             <SkipMarkPanel
               open={skipPanelOpen}

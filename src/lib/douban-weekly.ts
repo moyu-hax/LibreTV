@@ -1,13 +1,9 @@
 import type { DoubanItem } from './types';
 import { fetchUpstream, getCache, setCache } from './fetch-utils';
+import { fetchRecommendationList } from './recommendation-cdn';
+import { DEFAULT_DOUBAN_PROXY, doubanDataUrls, type DoubanDataRoute } from './douban-proxy';
 
-/**
- * 影视热榜聚合（经 60s API，免 key，https://github.com/vikiboss/60s）。
- * 豆瓣周榜走其 rexxar 移动端接口（需伪装 iPhone UA），百度热播剧榜解析 top.baidu.com，
- * 均由 60s 代为抓取；这里只做服务端转发 + 内存缓存 + 字段归一。
- * 默认走社区实例 crystelf.top，失败自动回退官方公共实例（每日额度有限，
- * 数据中心出口 IP 常被限流，Vercel 上不可依赖）；可用 60S_API_BASE 指向自部署实例。
- */
+/** 五个周榜走用户选择的豆瓣线路；只有百度热播剧榜使用 60s API。 */
 
 const CACHE_TTL = 60 * 60 * 1000;
 const UA = 'LibreTV (+https://github.com/LibreSpark/LibreTV)';
@@ -34,22 +30,19 @@ export function isHotListId(id: string): id is HotListId {
   return (HOT_LIST_IDS as readonly string[]).includes(id);
 }
 
-const DOUBAN_WEEKLY_CATEGORY: Partial<Record<HotListId, string>> = {
-  douban_movie_weekly: 'movie',
-  douban_tv_chinese: 'tv_chinese',
-  douban_tv_global: 'tv_global',
-  douban_show_chinese: 'show_chinese',
-  douban_show_global: 'show_global',
+const COLLECTIONS: Record<Exclude<HotListId, 'baidu_teleplay'>, string> = {
+  douban_movie_weekly: 'movie_weekly_best',
+  douban_tv_chinese: 'tv_chinese_best_weekly',
+  douban_tv_global: 'tv_global_best_weekly',
+  douban_show_chinese: 'show_chinese_best_weekly',
+  douban_show_global: 'show_global_best_weekly',
 };
-
-// —— 60s API 原始结构（只取用到的字段） ——
 
 interface DoubanWeeklyRaw {
   id?: number | string;
   title?: string;
-  rating?: number;
-  cover_proxy?: string;
-  cover?: string;
+  rating?: { value: number } | null;
+  cover_url?: string;
 }
 
 interface BaiduTeleplayRaw {
@@ -64,15 +57,13 @@ interface SixtyResponse<T> {
 
 /** 豆瓣周榜条目 → DoubanItem；缺标题或封面的脏数据丢弃 */
 export function doubanWeeklyToItem(raw: DoubanWeeklyRaw, isTv: boolean): DoubanItem | undefined {
-  // 原生 cover 是 img*.doubanio.com，命中图片代理的豆瓣白名单并带 Referer 伪装，
-  // 可稳定加载；cover_proxy（doubanio.viki.moe 公共镜像）限流严重，仅作兜底
-  const cover = raw.cover || raw.cover_proxy;
-  if (!raw.id || !raw.title || !cover) return undefined;
+  if (!raw.id || !raw.title || !raw.cover_url) return undefined;
+  const score = raw.rating?.value ?? 0;
   return {
     id: String(raw.id),
     title: raw.title,
-    cover,
-    rating: raw.rating && raw.rating > 0 ? String(raw.rating) : undefined,
+    cover: raw.cover_url,
+    rating: score > 0 ? String(score) : undefined,
     isTv,
   };
 }
@@ -115,19 +106,18 @@ async function fetchJson(path: string): Promise<unknown> {
   throw lastError instanceof Error ? lastError : new Error('60s API 请求失败');
 }
 
-export async function fetchHotList(id: HotListId): Promise<DoubanItem[]> {
-  const cacheKey = `hot-list:${id}`;
+export async function fetchHotList(id: HotListId, route: DoubanDataRoute = { proxy: DEFAULT_DOUBAN_PROXY }): Promise<DoubanItem[]> {
+  const urls = id === 'baidu_teleplay' ? null : doubanDataUrls('m',
+    `/rexxar/api/v2/subject_collection/${COLLECTIONS[id]}/items?start=0&count=10&items_only=1&for_mobile=1`, route);
+  const cacheKey = `hot-list:${urls?.[0] ?? id}`;
   const cached = getCache<DoubanItem[]>(cacheKey);
   if (cached) return cached;
 
   let items: DoubanItem[];
 
-  const category = DOUBAN_WEEKLY_CATEGORY[id];
-  if (category) {
-    const raw = (await fetchJson(`/v2/douban/weekly/${category}`)) as SixtyResponse<DoubanWeeklyRaw[]>;
-    const isTv = id !== 'douban_movie_weekly';
-    items = assertArray<DoubanWeeklyRaw>(raw.data, '豆瓣周榜')
-      .map((entry) => doubanWeeklyToItem(entry, isTv))
+  if (urls) {
+    const raw = await fetchRecommendationList<DoubanWeeklyRaw>('subject_collection_items', urls);
+    items = raw.map((entry) => doubanWeeklyToItem(entry, id !== 'douban_movie_weekly'))
       .filter((item): item is DoubanItem => item !== undefined);
   } else {
     const raw = (await fetchJson('/v2/baidu/teleplay')) as SixtyResponse<BaiduTeleplayRaw[]>;

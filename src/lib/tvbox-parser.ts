@@ -1,4 +1,5 @@
 import type { SourceListPayload, SubscriptionParseStats, SubscriptionSkipReason } from './types';
+import { cmsApiUrl, isCmsCatalogPage } from './cms-parser';
 import {
   MAX_LIVE_SOURCES,
   MAX_VOD_SOURCES,
@@ -10,7 +11,7 @@ import {
 
 /**
  * TVBOX 配置 JSON 的解析层：把 `sites` / `lives` 归一化为本站的 SourceListPayload，
- * 使同一份订阅入口同时兼容 LibreTV-SourceList、TVBOX 配置与接口目录三种格式。
+ * 订阅入口兼容 LibreTV-SourceList、TVBOX、接口目录和单个 Apple CMS 接口。
  *
  * 仅导入「直连类」条目（与本站现有能力对齐）：
  * - 点播：type=1 的 JSON 接口（即 Apple CMS 采集站）；部分共享配置省略 type 或写成 0，
@@ -229,21 +230,27 @@ function isMixedCatalogPayload(json: unknown): boolean {
 }
 
 /**
- * 解析订阅 JSON：自动识别格式（TVBOX → 接口目录 → LibreTV-SourceList）。
- * 三者均不匹配时由 parseSourceListPayload 抛出格式错误。
+ * 解析订阅 JSON；传入实际请求地址时，也可将 CMS 的影片目录识别为单个源。
  *
  * 接口目录与 LibreTV 裸数组同为顶层数组，靠条目字段区分：
  * 全部条目带 baseUrl 才按目录处理，**混用两种字段时直接报错**。
  * 否则「一条带 baseUrl」会让其余 url 条目被静默丢弃，回退到 LibreTV 解析也救不了
  * （那边读 url，丢的是 baseUrl 那批），两种都是无声的数据损失。
  */
-export function parseSubscriptionPayload(json: unknown): SourceListPayload {
+export function parseSubscriptionPayload(json: unknown, sourceUrl?: string): SourceListPayload {
   if (isTvboxPayload(json)) return parseTvboxPayload(json);
   if (isSourceCatalogPayload(json)) return parseSourceCatalogPayload(json);
   if (isMixedCatalogPayload(json)) {
     throw new Error(
       '订阅内容混用了 baseUrl 与 url 两种条目，请统一为一种格式（接口目录用 baseUrl，LibreTV 源列表用 url）'
     );
+  }
+  if (sourceUrl && isCmsCatalogPage(json)) {
+    const endpoint = new URL(sourceUrl);
+    // 普通 JSON 文件可能只是一次影片列表快照，不能把文件地址当成可搜索的 API。
+    if (CMS_API_PATTERN.test(endpoint.pathname)) {
+      return { sources: [{ name: endpoint.hostname, url: cmsApiUrl(sourceUrl, {}) }], liveSources: [], stats: emptyStats('apple-cms') };
+    }
   }
   return { ...parseSourceListPayload(json), stats: emptyStats('libretv') };
 }

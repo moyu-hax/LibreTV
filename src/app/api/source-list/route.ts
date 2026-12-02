@@ -8,10 +8,7 @@ import type { SourceListPayload } from '@/lib/types';
 export const runtime = 'nodejs';
 
 /**
- * 拉取远程数据源订阅，自动识别两种格式：
- * 1. LibreTV-SourceList JSON：{ name?, sources: [点播源], liveSources: [直播源] }（也接受裸数组与老格式）；
- * 2. TVBOX 配置 JSON：{ sites: [站点], lives: [直播源] }，仅导入直连类条目
- *    （type=1 的 Apple CMS 接口与 M3U 直播），Spider / XML 等跳过并计入统计。
+ * 拉取远程数据源订阅：支持源列表、TVBOX、接口目录以及直接粘贴的 Apple CMS 接口。
  *
  * 点播源与直播源的地址放行策略不同（点播一律拒绝内网，直播可用 LIVE_ALLOW_PRIVATE 放行），
  * 因此两类分别校验，不能共用一把尺子；被校验拦下的条目同样计入统计，便于前端说明导入结果。
@@ -20,8 +17,7 @@ export async function GET(req: Request) {
   const guarded = guardRequest(req);
   if (guarded) return guarded;
 
-  const requestUrl = new URL(req.url);
-  const target = (requestUrl.searchParams.get('url') || '').trim();
+  const target = (new URL(req.url).searchParams.get('url') || '').trim();
   if (!/^https?:\/\//.test(target)) {
     return NextResponse.json({ error: '无效的订阅地址' }, { status: 400 });
   }
@@ -41,7 +37,7 @@ export async function GET(req: Request) {
 
     let parsed;
     try {
-      parsed = parseSubscriptionPayload(parseSubscriptionJson(text));
+      parsed = parseSubscriptionPayload(parseSubscriptionJson(text), target);
     } catch (err) {
       return NextResponse.json(
         { error: err instanceof Error ? err.message : '订阅内容格式不正确' },

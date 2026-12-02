@@ -4,10 +4,22 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { QualityEntry, SourceConfig, LiveSourceConfig, SourceSearchOutcome } from './types';
 import { normalizeDoubanCategories, type DoubanCategory } from './douban-categories';
+import { DEFAULT_DOUBAN_PROXY, type DoubanDataProxy, type DoubanImageProxy, type ProxyPreference } from './douban-proxy';
 import { migrateSkipMarks, type SkipMark, type SkipSegment } from './skip-marks';
 import { isQualityEntryFresh, mergeQualityEntries, qualityKey } from './quality';
 import { clearLiveProbeResultsDb, loadLiveProbeResults, saveLiveProbeResults } from './db';
 import { PERSIST_KEY, createThrottledStorage, subscribePersistChanges } from './persist-storage';
+
+export interface DanmakuSettings {
+  enabled: boolean; visible: boolean; antiOverlap: boolean;
+  fontSize: number; opacity: number; speed: number; marginTop: number; marginBottom: number;
+  modes: (0 | 1 | 2)[];
+}
+
+const DEFAULT_DANMAKU: DanmakuSettings = {
+  enabled: false, visible: true, antiOverlap: true, fontSize: 25, opacity: 0.8, speed: 5,
+  marginTop: 0, marginBottom: 50, modes: [0, 1, 2],
+};
 
 /**
  * 全局设置（zustand + localStorage 持久化）。
@@ -20,7 +32,7 @@ export interface AppSettings {
   yellowFilter: boolean;
   adFilter: boolean;
   doubanEnabled: boolean;
-  /** 首页推荐数据源：豆瓣热门 / Bangumi 每日放送（免 key）/ 影视热榜（60s API） */
+  /** 首页推荐数据源：豆瓣热门 / Bangumi 每日放送 / 影视热榜 */
   recommendSource: 'douban' | 'bangumi' | 'hot-list';
   /** 用户是否在设置中主动选择过推荐数据源；为 false 时部署者的 DEFAULT_RECOMMEND_SOURCE 默认值可生效 */
   recommendSourceTouched: boolean;
@@ -29,7 +41,10 @@ export interface AppSettings {
    * 空数组 = 使用内置预设标签；非空时首页按此顺序展示栏目并覆盖内置分类。
    */
   doubanCategories: DoubanCategory[];
+  doubanDataProxy: ProxyPreference<DoubanDataProxy>;
+  doubanImageProxy: ProxyPreference<DoubanImageProxy>;
   autoplayNext: boolean;
+  danmaku: DanmakuSettings;
   /**
    * 音量放大（Web Audio 增益链，约 1.8 倍）：默认关闭。
    * 增益与 video.volume 相乘，对所有音量档位生效，会整体抬高响度，
@@ -355,7 +370,10 @@ export const useAppStore = create<AppState>()(
       recommendSource: 'hot-list',
       recommendSourceTouched: false,
       doubanCategories: [],
+      doubanDataProxy: { mode: DEFAULT_DOUBAN_PROXY, customUrl: '' },
+      doubanImageProxy: { mode: DEFAULT_DOUBAN_PROXY, customUrl: '' },
       autoplayNext: true,
+      danmaku: DEFAULT_DANMAKU,
       // 音量放大默认关闭：开启后对所有音量档位整体抬高约 1.8 倍，交给用户显式选择
       volumeBoost: false,
       // 细进度条默认开启：这是多年既有行为，新增的只是「可以关掉」的入口
@@ -363,7 +381,7 @@ export const useAppStore = create<AppState>()(
       skipMarks: {},
       // 自动跳过默认开启，但只有用户真正标记过片段才生效
       autoSkipSegments: true,
-      // 直连优先：豆瓣封面有公共镜像 + 内置代理两级兜底（见 buildImageCandidates），
+      // 通用封面默认浏览器直取，失败才用本站代理；首页豆瓣海报独立选线。
       // 默认省服务器流量；老用户保持已持久化的选择不受影响。
       // 部署者可用 DEFAULT_IMAGE_MODE=proxy 下发内置代理优先（最稳定，吃服务器流量）
       imageProxyMode: 'direct',
@@ -450,20 +468,15 @@ export const useAppStore = create<AppState>()(
         const prefix = subKeyPrefix(url);
         // 多归属：删除订阅只移除自己的引用；仍被其他订阅共享的直播源保留，
         // 仅当没有任何订阅再引用时才移除条目（连同启用状态与最近观看，收藏始终保留）
-        const removedLive = get().liveSubscriptions
-          .filter((s) => s.fromSubscriptions.includes(url))
-          .map((s) => {
-            const rest = s.fromSubscriptions.filter((u) => u !== url);
-            return { entry: s, orphan: rest.length === 0, rest };
-          });
-        const orphanUrls = new Set(removedLive.filter((r) => r.orphan).map((r) => r.entry.url));
+        const orphanUrls = new Set(get().liveSubscriptions
+          .filter((s) => s.fromSubscriptions.length === 1 && s.fromSubscriptions[0] === url).map((s) => s.url));
         set({
           subscriptions: get().subscriptions.filter((s) => s.url !== url),
           customAPIs: get().customAPIs.filter((a) => !keyBelongsToSubscription(a.key, prefix)),
           selectedKeys: get().selectedKeys.filter((k) => !keyBelongsToSubscription(k, prefix)),
-          liveSubscriptions: removedLive
-            .filter((r) => !r.orphan)
-            .map((r) => ({ ...r.entry, fromSubscriptions: r.rest })),
+          liveSubscriptions: get().liveSubscriptions.filter((s) => !orphanUrls.has(s.url)).map((s) =>
+            s.fromSubscriptions.includes(url) ? { ...s, fromSubscriptions: s.fromSubscriptions.filter((u) => u !== url) } : s
+          ),
           liveSelectedUrls: get().liveSelectedUrls.filter((u) => !orphanUrls.has(u)),
           // 收藏的频道是用户主动留下的，删除订阅时保留；其余残留状态一并清理
           liveRecent: get().liveRecent.filter((r) => !r.sourceUrl || !orphanUrls.has(r.sourceUrl)),
@@ -880,7 +893,7 @@ export const useAppStore = create<AppState>()(
       //     与旧行为完全一致，因此无需改写存量数据，仅借版本号让 migrate 跑一遍。
       // v9：首页推荐新增自定义栏目列表；老快照补空数组，继续使用内置分类。
       // 此前未声明 version 的存量数据会被视为 v0 并走 migrate 补齐。
-      version: 9,
+      version: 10,
       migrate: (persisted, version) => {
         const state = { ...((persisted ?? {}) as Partial<AppState>) };
         if (!Array.isArray(state.liveRecent)) state.liveRecent = [];
@@ -938,6 +951,7 @@ export const useAppStore = create<AppState>()(
         if (version < 9) {
           state.doubanCategories = normalizeDoubanCategories(state.doubanCategories);
         }
+        if (version < 10) state.danmaku = { ...DEFAULT_DANMAKU, ...state.danmaku };
         return state as AppState;
       },
       // envSources 由服务端每次下发，不进 localStorage；
@@ -961,7 +975,10 @@ export const useAppStore = create<AppState>()(
         recommendSource: s.recommendSource,
         recommendSourceTouched: s.recommendSourceTouched,
         doubanCategories: s.doubanCategories,
+        doubanDataProxy: s.doubanDataProxy,
+        doubanImageProxy: s.doubanImageProxy,
         autoplayNext: s.autoplayNext,
+        danmaku: s.danmaku,
         volumeBoost: s.volumeBoost,
         miniProgressBar: s.miniProgressBar,
         skipMarks: s.skipMarks,

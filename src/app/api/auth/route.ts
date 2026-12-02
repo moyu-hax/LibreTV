@@ -6,7 +6,7 @@ export const runtime = 'nodejs';
 export async function POST(req: Request) {
   if (!isPasswordConfigured()) {
     return NextResponse.json(
-      { success: false, error: '服务器未设置 PASSWORD 环境变量，请联系管理员配置' },
+      { success: false, error: '站点尚未设置 PASSWORD 环境变量，请联系站长' },
       { status: 503 }
     );
   }

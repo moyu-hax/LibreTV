@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/components/auth';
+import { recordPageView, type VisitCounts } from '@/lib/busuanzi';
 
 /** 上游仓库最新 tag（即最新版本号），用于页脚的更新检测 */
 const UPSTREAM_TAGS_API = 'https://api.github.com/repos/LibreSpark/LibreTV/tags?per_page=1';
@@ -85,13 +87,32 @@ function UpdateTip({ update }: { update: UpstreamUpdate | null }) {
   );
 }
 
-/** 全站统一页脚：仓库链接 + 版本号（悬停显示上游更新检测结果） */
+function VisitCounter() {
+  const [counts, setCounts] = useState<VisitCounts | null>(null);
+  const reported = useRef(false);
+  useEffect(() => {
+    // 组件按 pathname 挂载；Strict Mode 重放 effect 不应多记一次访问。
+    if (reported.current) return;
+    reported.current = true;
+    recordPageView().then(setCounts).catch(() => { /* 统计不可用时保留占位 */ });
+  }, []);
+
+  return (
+    <p className="inline-flex items-baseline gap-2 justify-self-end whitespace-nowrap rounded-full border border-line bg-chip/60 px-3 py-1 text-xs text-muted tabular-nums">
+      <span>本站访问量 <span id="busuanzi_site_pv" className="font-semibold text-accent">{counts?.site_pv ?? '—'}</span> 次</span>
+      <span aria-hidden="true" className="text-faint">·</span>
+      <span>本站访客数 <span id="busuanzi_site_uv" className="font-semibold text-accent">{counts?.site_uv ?? '—'}</span> 人</span>
+    </p>
+  );
+}
+
 export function SiteFooter() {
+  const pathname = usePathname();
   const { version } = useAuth();
   const upstreamUpdate = useUpstreamUpdate(version);
   return (
-    <footer className="border-t border-line py-4">
-      <p className="text-center text-xs text-faint">
+    <footer className="mt-auto grid items-center gap-2 border-t border-line px-4 py-3 sm:px-6 md:grid-cols-[1fr_auto_1fr]">
+      <p className="justify-self-center text-xs text-faint md:col-start-2">
         <a
           href="https://github.com/LibreSpark/LibreTV"
           target="_blank"
@@ -104,6 +125,7 @@ export function SiteFooter() {
         {' · '}
         AGPL-3.0 License
       </p>
+      {process.env.NEXT_PUBLIC_BUSUANZI_ENABLED !== 'false' && <VisitCounter key={pathname} />}
     </footer>
   );
 }

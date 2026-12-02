@@ -22,10 +22,28 @@ LibreTV Next.js 迁移版：免费在线视频聚合搜索与观看平台。基�
 - **进度同步**：播放进度与观看历史存于本机 IndexedDB，精确到秒的续播
 - **换源测速**：跨源搜索同名资源并测速排序，一键切换保留集数位置
 - **源测试与订阅**：一键探活点播源与直播源（支持批量测活）；搜索时自动记录各源健康度，连续失败的源按阶梯时长自动停用（30 分钟 → 24 小时 → 长期），可一键恢复；订阅远程源列表（一份 LibreTV-SourceList JSON 可同时下发点播源与直播源，也可直接填 TVBOX 配置地址，自动导入其中可直接使用的接口），可导出分享
-- **首页推荐**：豆瓣（电影/剧集分类浏览）、Bangumi 新番放送表或影视榜单（豆瓣周榜 + 百度热播，经 60s API），设置中切换；均服务端直连 + 缓存，Bangumi/榜单免 key 免配置（`60S_API_BASE` 可指向自部署 60s 实例）
+- **首页推荐**：豆瓣分类、五个周榜与海报默认使用内置 CMLiussss 腾讯云 CDN，无需环境变量。在「设置 → 偏好设置 → 豆瓣代理」可分别选择数据和图片线路，选择保存在当前浏览器。腾讯云与阿里云互为备用；直连、服务器图片代理、统一域名和自定义等选项仅使用所选线路。自定义地址填写 HTTPS 代理前缀（如 `https://proxy.example.com/?url=`），其后会追加经过 URL 编码的豆瓣原始地址。Bangumi 继续使用内置 CDN，百度热播剧榜仍走 60s API。
 - **PWA**：可安装到桌面 / 主屏幕，亮暗双主题无首屏闪烁
 
 ## 部署
+
+### Vercel
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fbitscr%2FLibreTV&env=PASSWORD)
+
+1. 点击上方按钮，或将此版源码推送到自己的 Git 仓库，在 Vercel 的 **New Project** 中导入。
+2. 选择 **Next.js** 预设，根目录为仓库根目录，构建命令和输出目录保持框架默认。如果复用旧项目，请清除 `public`、`out` 等静态输出目录设置，也不要设置 Docker 专用的 `DOCKER_BUILD`。
+3. 在项目的 **Environment Variables** 中选择 **Production**，设置 `PASSWORD`（观影密码）。部署者如需为全站用户预置弹幕和订阅，可选填以下变量。在面板中分别填写名称和值，示例 Token 和订阅链接替换为自己的：
+
+   ```dotenv
+   DANMU_API_TOKEN=你的弹幕服务令牌
+   DEFAULT_SUBSCRIPTIONS=["https://example.com/sources.json"]
+   ```
+
+   站点弹幕默认地址为 `https://dm.xcx.pp.ua`，超时 30 秒；如需更改，设置 `DANMU_API_URL` 和 `DANMU_TIMEOUT_SECONDS`。站点 Token 仅留在服务端，不要添加 `NEXT_PUBLIC_` 前缀。
+4. 部署项目。用户登录后会自动导入预置订阅，也可以在「设置 → 源管理」中添加自己的订阅和弹幕服务。个人设置不影响其他用户，观看记录也不会共享。部署者之后修改环境变量需重新部署；用户修改个人设置则立即生效。
+
+Vercel 使用 Node.js Functions 运行仓库现有的 `/api/*`，不需要额外的后端服务。视频代理会消耗流量和函数执行时长；需要长时间转发直播时建议使用 Docker。具体限制见 [Vercel Functions Limits](https://vercel.com/docs/functions/limitations)。
 
 ### Docker（推荐）
 
@@ -105,19 +123,22 @@ PASSWORD=your-password npm start   # 监听 8080
 
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
-| `PASSWORD` | 是 | 访问密码；未设置时站点会提示管理员配置 |
+| `PASSWORD` | 是 | 站点的观影密码。未设置时不能登录，也不能使用需要登录的接口。 |
+| `DANMU_API_URL` | 否 | 点播弹幕服务根地址，默认 `https://dm.xcx.pp.ua`。使用 LunaTV 兼容的 `/{token}/api/v2` 接口，不要在地址中重复填写 Token。 |
+| `DANMU_API_TOKEN` | 否 | 站点默认弹幕令牌，不下发给浏览器。未设置时不影响视频播放，用户仍可填写个人弹幕配置。 |
+| `DANMU_TIMEOUT_SECONDS` | 否 | 搜索作品、匹配集数和拉取弹幕共用的超时，默认 30 秒，可设为 1–60 秒。 |
 | `PROXY_SECRET` | 否 | 会话/代理签名密钥；不设置时从 PASSWORD 派生（多实例部署建议显式设置） |
+| `NEXT_PUBLIC_BUSUANZI_ENABLED` | 否 | 页脚右下角默认通过 `https://busz.zone.id/api` 单行展示本站访问量和访客数。访问按页面路径上报，不发送查询参数。设为 `false` 并重新构建后，隐藏统计并停发请求。Docker Compose 用户可在 `.env` 中设置后执行 `docker compose up -d --build`。 |
 | `DEFAULT_SOURCES` | 否 | 预置采集站（JSON 数组），用户端自动出现且默认勾选，详见[配置文档](https://libretv.is-an.org/wiki/Configuration.html) |
 | `REQUEST_TIMEOUT` | 否 | 代理上游请求超时（毫秒），默认 8000 |
 | `MAX_RETRIES` | 否 | 代理请求重试次数，默认 1 |
 | `SEARCH_MAX_PAGES` | 否 | 每个搜索源最多抓取的页数（1-50，默认 5）。第一页会读取源站 `pagecount`，实际页数 = min(源站总页数，该值)；页间并行请求，单页失败只丢该页 |
 | `SEARCH_SOURCE_TIMEOUT_MS` | 否 | 单个搜索源的总死线（毫秒，3s-60s，默认 10000）：该源所有分页请求须在时限内完成，到点中断并将其标记为「超时」；健康度自动停用也以此为超时判定依据 |
 | `USER_AGENT` | 否 | 代理请求使用的 UA（豆瓣封面防盗链等场景），默认 Chrome UA |
-| `FALLBACK_CORS_PROXY` | 否 | 豆瓣推荐数据直连被拒时降级使用的 CORS 代理地址 |
 | `COOKIE_SECURE` | 否 | 显式覆盖会话 cookie 的 `Secure` 标记（`true` / `false`）；默认按 `x-forwarded-proto` 自动推导。反向代理终结了 TLS 但没传这个头时，cookie 不会带 `Secure`（不影响登录，但少了这层保护），设 `true` 可强制 |
-| `60S_API_BASE` | 否 | 影视榜单推荐源（60s API）实例地址，默认 `https://60s.crystelf.top`；有限流，高频使用可[自部署](https://github.com/vikiboss/60s) |
+| `60S_API_BASE` | 否 | 仅用于百度热播剧榜，默认 `https://60s.crystelf.top`；可指向[自部署的 60s 实例](https://github.com/vikiboss/60s)，不影响豆瓣。 |
 | `DEFAULT_LIVE_SOURCES` | 否 | 预置直播源（M3U 订阅），JSON 数组：`[{"name":"源名","url":"https://.../list.m3u","epg":"https://.../epg.xml.gz"}]`，`epg` 为可选的 XMLTV 节目单地址 |
-| `DEFAULT_SUBSCRIPTIONS` | 否 | 预置数据源订阅（LibreTV-SourceList JSON 链接，也接受 TVBOX 配置与接口目录地址），JSON 数组：`["https://.../sources.json", {"url":"https://.../list.json","name":"名称","refreshDays":10}]`。首次访问自动导入点播源与直播源，之后按 `refreshDays`（1-365，缺省 1 天）静默刷新；用户删除后不再自动加回。`refreshDays` 只是初始值，用户在源管理面板改过之后以面板设置为准 |
+| `DEFAULT_SUBSCRIPTIONS` | 否 | 预置数据源订阅（LibreTV-SourceList JSON 链接，也接受 TVBOX 配置与接口目录地址），JSON 数组：`["https://.../sources.json", {"url":"https://.../list.json","name":"名称","refreshDays":10}]`。登录后自动导入点播源与直播源，之后按 `refreshDays`（1-365，缺省 1 天）静默刷新；用户删除后不再自动加回。`refreshDays` 只是初始值，用户在源管理面板改过之后以面板设置为准 |
 | `DEFAULT_RECOMMEND_SOURCE` | 否 | 首页推荐数据源的默认值（`douban` / `bangumi` / `hot-list`，出厂默认 `hot-list`）；仅对未在设置中主动选择过的用户生效，用户的选择始终优先 |
 | `LIVE_ALLOW_PRIVATE` | 否 | 设为 `1` 时允许直播流代理访问内网/保留地址（自建 IPTV 场景），默认关闭以维持 SSRF 防护 |
 | `HTTPS_PROXY` / `HTTP_PROXY` | 否 | 出网代理地址（如 `http://127.0.0.1:7897`）。采集站被 Cloudflare 拦截、或目标站在本地网络不可达时使用；不设置则直连。**系统代理设置（macOS/Windows 系统代理）不会被 Node 继承，必须在此显式配置**，否则表现为「浏览器能访问、服务端请求却 403/超时」。**注意：走代理时连接层的 SSRF / DNS Rebinding 校验不再生效**（TCP 与 DNS 由代理完成），仅保留应用层校验，请只配置可信代理 |
@@ -130,6 +151,10 @@ PASSWORD=your-password npm start   # 监听 8080
 3. **播放**：详情弹窗选择剧集进入 `/watch`；支持快捷键（空格/←→/↑↓/F/Alt+←→）、移动端长按 3 倍速、自动连播、换源测速。观看/暂停时后续分片自动缓存到本地（设置可关），播放页可「下载本集」（TS/MP4）离线观看。播放页「跳过标记」可标记片头/中段/片尾区间（快捷键 Shift+I 片头结束、Shift+O 片尾开始、Shift+S·Shift+E 中段区间），之后同剧各集与同名资源自动跳过——片头/中段跳到片段末尾，片尾则直接结束本集（是否连播下一集由自动连播决定），三类片段共用「自动跳过片段」一个开关；跳过时提示条带「撤销」，「跳过标记」侧栏可逐剧关闭、微调边界、试跳起点/终点（记录与试跳都会先暂停），命中区间在进度条上着色。侧栏是非模态的：不遮画面、不挡播放器点击，可以一边看一边标。
 4. **进度与历史**：自动保存在本设备 IndexedDB，仅定位信息入库，播放时自动同步最新剧集。
 5. **配置迁移**：设置 → 数据 → 配置导入导出（兼容旧版 LibreTV-Settings JSON 的历史记录迁移）。
+6. **点播弹幕**：点播放器底部控制栏里的「弹」开启或关闭弹幕，开启后按片名、年份（如有）和集号匹配。点「弹」旁的小箭头打开弹幕设置，可查看匹配结果、重新加载或手动选集；播放器齿轮里的「弹幕设置」也可进入同一面板。
+   - **匹配错了**：在面板点「手动匹配」，搜索片名，选作品，再点对应的弹幕剧集。只替换当前集的弹幕，不会切换视频；本次播放中切回该集会保留选择。「恢复自动匹配」只还原这一集。
+   - **个人弹幕服务**：「设置 → 源管理 → 弹幕服务」可保存 HTTPS 根地址、个人 Token 和超时（1–60 秒）。只在此浏览器生效，不随配置导出；「恢复站点默认」会删除本机凭据。自动匹配和手动选集使用同一服务，个人地址不会收到站点 Token。
+   - **画面偏好**：可调字号、不透明度、滚动用时、上下留白、防止重叠，以及滚动／顶部／底部类型。本机记住这些设置。「显示弹幕」只控制画面，不重新请求；「启用弹幕」默认关闭，关闭后停止读取弹幕。弹幕只读，不向弹幕服务发送视频播放地址。
 
 ## 直播 / IPTV
 
@@ -190,6 +215,7 @@ PASSWORD=your-password npm start   # 监听 8080
 
 **兼容与限制**：
 
+- 单个返回影片列表的 Apple CMS 接口（如 `https://example.com/api.php/provide/vod`）也可直接填进「数据源订阅」，会作为一个点播源导入。要自定义源名，可用「点播源 → 添加 API」。点播源的「测试」读取目录首页，只代表本站服务器能访问接口，不代表每个视频都能播放。
 - 只写 `sources` 的老订阅照常可用（纯点播），只写 `liveSources` 则是纯直播订阅；两者都缺时提示「订阅内容格式不正确」；裸数组 `[{ "name": "...", "url": "..." }]` 视为点播源；
 - 按 `url` 去重（先到先得）；非 http(s) 地址会被过滤；**点播源**另需为公网地址（内网/回环/保留地址会被静默过滤），**直播源**在部署者设置 `LIVE_ALLOW_PRIVATE=1` 时可使用内网自建源地址；
 - 订阅由**服务端**拉取（拉取前经过 SSRF 校验），因此订阅地址**无需配置 CORS**，Gist、对象存储、任意静态托管均可。

@@ -17,7 +17,7 @@ export function getPassword(): string {
 }
 
 export function isPasswordConfigured(): boolean {
-  return getPassword().length > 0;
+  return Boolean(getPassword());
 }
 
 function getSecret(): string {
@@ -38,7 +38,7 @@ export function signSession(): { token: string; expiresAt: number } {
 
 /** 校验会话 token 的签名与有效期 */
 export function verifySession(token: string | undefined | null): boolean {
-  if (!token) return false;
+  if (!token || !isPasswordConfigured()) return false;
   const dot = token.lastIndexOf('.');
   if (dot <= 0) return false;
   const payload = token.slice(0, dot);
@@ -70,7 +70,7 @@ export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
     if (eq === -1) continue;
     const name = c.slice(0, eq).trim();
     if (name === SESSION_COOKIE) {
-      return verifySession(decodeURIComponent(c.slice(eq + 1).trim()));
+      return verifySession(c.slice(eq + 1).trim());
     }
   }
   return false;

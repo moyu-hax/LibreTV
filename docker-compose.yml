@@ -1,6 +1,9 @@
 services:
   libretv:
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_BUSUANZI_ENABLED: ${NEXT_PUBLIC_BUSUANZI_ENABLED:-true}
     # 版本管理：镜像 tag 与 package.json 的 version 保持一致
     # - 使用者：不设置 LIBRETV_IMAGE 即拉取 ghcr.io/librespark/libretv:latest（首次部署用 docker compose pull）
     # - 开发者：docker compose up -d --build 会在本地构建并打上同名 tag
@@ -10,10 +13,13 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
-    # 无状态服务：观看历史在浏览器 IndexedDB、设置在 localStorage，无需挂载卷
     environment:
-      # 必填：访问密码（在 .env 中设置，缺失时 compose 启动即报错提醒）
-      - PASSWORD=${PASSWORD:?请在 .env 中设置 PASSWORD}
+      # 必填：站点的观影密码，在 .env 中设置。
+      - PASSWORD=${PASSWORD:?请先设置 PASSWORD}
+      # 点播弹幕：令牌仅进服务端；未配置时不影响视频播放。
+      - DANMU_API_URL=${DANMU_API_URL:-https://dm.xcx.pp.ua}
+      - DANMU_API_TOKEN=${DANMU_API_TOKEN:-}
+      - DANMU_TIMEOUT_SECONDS=${DANMU_TIMEOUT_SECONDS:-30}
       # 可选：会话/代理签名密钥（多实例部署建议显式设置：openssl rand -hex 32）
       # - PROXY_SECRET=your-secret
       # 可选：Cookie Secure 策略覆盖（true=强制开启 / false=强制关闭；不设置时按请求协议自动推导，HTTP 部署无需配置）
@@ -24,7 +30,7 @@ services:
       # - DEFAULT_LIVE_SOURCES=[{"name":"示例直播源","url":"https://example.com/list.m3u","epg":"https://example.com/epg.xml.gz"}]
       # 可选：预置数据源订阅（SourceList JSON 链接，一次下发点播源 + 直播源）
       # refreshDays 为该订阅的静默刷新周期初始值（1-365 天，缺省 1 天），可省略；用户在面板改过后以面板为准
-      # - DEFAULT_SUBSCRIPTIONS=["https://example.com/sources.json", {"url":"https://example.com/list.json","name":"名称","refreshDays":10}]
+      - DEFAULT_SUBSCRIPTIONS=${DEFAULT_SUBSCRIPTIONS:-[]}
       # 可选：首页推荐数据源默认值（douban / bangumi / hot-list），仅对未主动选择过的用户生效
       # - DEFAULT_RECOMMEND_SOURCE=douban
       # 可选：自建内网 IPTV 放行（对拉列表、测活、拉流三个阶段同时生效，默认关闭以维持 SSRF 防护）
@@ -38,5 +44,5 @@ services:
       # - SEARCH_SOURCE_TIMEOUT_MS=10000
       # 可选：代理请求 UA（豆瓣防盗链等场景）
       # - USER_AGENT=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36
-      # 可选：影视榜单推荐源（60s API）实例地址，官方公共实例有限流
+      # 可选：百度热播剧榜的 60s API 实例（不影响豆瓣）
       # - 60S_API_BASE=https://60s.crystelf.top

@@ -4,8 +4,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { cn } from '@/lib/utils';
 import { Icon } from './icon';
 
-export interface DropdownOption {
-  value: string;
+export interface DropdownOption<T extends string = string> {
+  value: T;
   label: string;
   /** 选项面板内的次要说明（弱色小字，第二行），便于对比着选 */
   hint?: string;
@@ -17,16 +17,16 @@ export interface DropdownOption {
  * fade-in），选中项带勾号；支持点击外部 / Esc 关闭与 ↑ ↓ Enter 键盘导航。
  * 焦点始终留在触发按钮上（不做选项级焦点管理），键盘高亮用 active 下标模拟。
  */
-export function Dropdown({
+export function Dropdown<T extends string>({
   value,
   onChange,
   options,
   ariaLabel,
   className,
 }: {
-  value: string;
-  onChange: (v: string) => void;
-  options: DropdownOption[];
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly DropdownOption<T>[];
   ariaLabel: string;
   className?: string;
 }) {
@@ -56,7 +56,7 @@ export function Dropdown({
     setOpen(true);
   };
 
-  const pick = (v: string) => {
+  const pick = (v: T) => {
     onChange(v);
     setOpen(false);
   };

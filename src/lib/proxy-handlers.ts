@@ -51,10 +51,14 @@ function isAnonymousImageHost(host: string): boolean {
 // 未鉴权的图片等资源也允许走代理（豆瓣防盗链需要 Referer 伪装）；
 // 但为防止被当作开放代理滥用，仅放行上述公开图片域，其余必须已登录。
 function looksLikeImageUrl(target: string): boolean {
-  const host = (() => {
-    try { return new URL(target).hostname; } catch { return ''; }
-  })();
-  return isAnonymousImageHost(host);
+  try {
+    const { hostname, pathname } = new URL(target);
+    // 统一 CDN 也提供数据接口；未登录只放行豆瓣和 Bangumi 的图片路径。
+    if (hostname === 'img.doubanio.cmliussss.net' || hostname === 'img.doubanio.cmliussss.com') {
+      return pathname.startsWith('/view/') || pathname.startsWith('/pic/');
+    }
+    return isAnonymousImageHost(hostname);
+  } catch { return false; }
 }
 
 /** 解码路径段形式的代理目标（网关可能已把 %2F 解码为 /，失败时原样返回） */

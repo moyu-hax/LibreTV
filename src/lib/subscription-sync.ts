@@ -196,21 +196,13 @@ export async function syncEnvSubscriptions(
  *
  * 调用点有两处，缺一不可：
  * - Providers 首屏拿到 /api/status 后调用（此时可能尚未登录）；
- * - AuthProvider 登录成功后补调一次——预置订阅要经鉴权接口 /api/source-list 拉取，
- *   首屏那次在登录前会 401 静默失败，不补调则本次会话内不会出现预置订阅。
+ * - AuthProvider 登录成功后重新获取 status，导入只对登录用户下发的预置订阅。
  *
  * 重复调用是安全的：setEnvSources / setLiveEnvSources 幂等，syncEnvSubscriptions
  * 对未满刷新周期（各订阅自己的 refreshDays，缺省 1 天）的订阅会跳过，
  * 对已成功过的订阅也不会重复导入。
- *
- * `options.verified` 覆盖「当前是否已登录」的判断：登录成功后 AuthProvider 拿到的
- * 是**登录前**的缓存 status（verified 仍为 false），此时必须由调用方显式告知已登录，
- * 否则用户订阅的自动刷新要等到下次刷新页面才可能生效。
  */
-export async function applyEnvPresets(
-  status: AuthStatusResponse,
-  options?: { verified?: boolean }
-): Promise<void> {
+export async function applyEnvPresets(status: AuthStatusResponse): Promise<void> {
   if (Array.isArray(status.defaultSources)) {
     useAppStore.getState().setEnvSources(status.defaultSources);
   }
@@ -222,7 +214,7 @@ export async function applyEnvPresets(
   }
   // 用户订阅的自动刷新：/api/source-list 需要鉴权，未登录时调用只会白拿一堆 401。
   // 放在预置订阅之后，预置订阅刚同步过的条目这里会因「未满周期」自然跳过。
-  if (options?.verified ?? status.verified) {
+  if (status.verified) {
     await autoRefreshSubscriptions();
   }
   // 部署者通过 DEFAULT_RECOMMEND_SOURCE 指定的推荐数据源默认值：
