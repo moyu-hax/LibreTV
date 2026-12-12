@@ -164,28 +164,45 @@ function LoginModal({
 
   return (
     <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 animate-fade-in"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 backdrop-blur-md animate-fade-in p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="bg-surface-raised rounded-xl p-6 w-full max-w-sm mx-4 shadow-2xl"
+        className="bg-surface-raised/95 border border-line/80 rounded-2xl p-6 sm:p-7 w-full max-w-sm shadow-2xl animate-scale-in"
         role="dialog"
         aria-modal="true"
         aria-label={setupRequired ? '需要配置密码' : '访问验证'}
       >
+        <div className="flex items-center gap-2.5 mb-5">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon-512.png"
+            alt=""
+            className="w-9 h-9 rounded-xl shadow-sm ring-1 ring-black/10 dark:ring-white/15"
+          />
+          <div>
+            <div className="text-base font-bold tracking-tight brand-gradient leading-tight">LibreTV</div>
+            <div className="text-[11px] text-faint">私人影视空间</div>
+          </div>
+        </div>
+
         {setupRequired ? (
           <>
-            <h2 className="text-lg font-semibold text-content mb-3">需要配置密码</h2>
+            <h2 className="text-base font-semibold text-content mb-2">需要配置访问密码</h2>
             <p className="text-sm text-muted leading-relaxed">
-              请联系站长设置 <code className="text-accent">PASSWORD</code> 环境变量并重新部署。
+              请在部署环境（如 Vercel Project Settings → Environment Variables）中设置{' '}
+              <code className="rounded bg-chip border border-line/70 px-1.5 py-0.5 text-xs font-mono text-accent">
+                PASSWORD
+              </code>{' '}
+              环境变量后重新部署。
             </p>
           </>
         ) : (
           <>
-            <h2 className="text-lg font-semibold text-content mb-1">访问验证</h2>
-            <p className="text-sm text-muted mb-4">请输入密码继续访问</p>
+            <h2 className="text-base font-semibold text-content mb-1">访问验证</h2>
+            <p className="text-xs text-muted mb-4">请输入观影密码以继续访问</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -197,13 +214,17 @@ function LoginModal({
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="input w-full"
-                placeholder="密码"
+                className="input w-full h-11 rounded-xl"
+                placeholder="输入访问密码..."
                 autoComplete="current-password"
               />
-              {error && <p className="mt-2 text-sm text-danger">{error}</p>}
-              <button type="submit" className="btn-primary w-full mt-4" disabled={loading || !password.trim()}>
-                {loading ? '验证中...' : '进入'}
+              {error && <p className="mt-2 text-xs font-medium text-danger">{error}</p>}
+              <button
+                type="submit"
+                className="btn-primary w-full h-10 rounded-xl mt-4 font-semibold"
+                disabled={loading || !password.trim()}
+              >
+                {loading ? '验证中...' : '进入影院'}
               </button>
             </form>
           </>

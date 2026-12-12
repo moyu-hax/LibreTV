@@ -85,8 +85,8 @@ describe('createProbeQueue', () => {
     rejects[0]('boom');
 
     await expect(failing).resolves.toMatchObject({
-      's1:vod-0': { error: '探测失败' },
-      's1:vod-1': { error: '探测失败' },
+      's1:vod-0': { error: 'boom' },
+      's1:vod-1': { error: 'boom' },
     });
 
     const next = queue.push([{ source: source('s2'), id: 'other' }]);
@@ -193,5 +193,19 @@ describe('createProbeQueue', () => {
     await expect(queue.push([])).resolves.toEqual({});
     await vi.advanceTimersByTimeAsync(60);
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('同一影片的不同集分别验证，失败也保留集数', async () => {
+    const queue = createProbeQueue({ coalesceMs: 0, run: async (batch, onResult) => {
+      for (const item of batch) onResult({ sourceKey: item.source.key, vodId: item.id, episodeIndex: item.episodeIndex, playable: true });
+    } });
+    const pending = queue.push([{ source: source('s'), id: 'v' }, { source: source('s'), id: 'v', episodeIndex: 1 }]);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toMatchObject({ 's:v': { playable: true }, 's:v:1': { episodeIndex: 1, playable: true } });
+
+    const failing = createProbeQueue({ coalesceMs: 0, run: async () => { throw new Error('分片失败'); } });
+    const failed = failing.push([{ source: source('s'), id: 'v', episodeIndex: 2 }]);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(failed).resolves.toMatchObject({ 's:v:2': { episodeIndex: 2, error: '分片失败' } });
   });
 });

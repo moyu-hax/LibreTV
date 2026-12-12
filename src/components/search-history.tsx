@@ -147,11 +147,11 @@ export function SearchHistoryDropdown({
     <div
       className={cn(
         'absolute left-0 right-0 top-full z-40 overflow-hidden text-left',
-        'rounded-b-xl border-x border-b border-accent bg-surface-raised shadow-2xl animate-fade-in'
+        'rounded-b-2xl border-x border-b border-accent/80 bg-surface-raised/95 backdrop-blur-xl shadow-2xl animate-fade-in'
       )}
     >
-      <div className="flex items-center justify-between pl-4 pr-2 py-2 border-b border-line">
-        <span className="flex items-center gap-1.5 text-xs text-faint">
+      <div className="flex items-center justify-between pl-4 pr-2.5 py-2 border-b border-line/70">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-faint">
           <Icon name="clock" className="w-3.5 h-3.5" />
           最近搜索
         </span>
@@ -167,7 +167,7 @@ export function SearchHistoryDropdown({
         id={id}
         role="listbox"
         aria-label="最近搜索"
-        className="max-h-[min(70vh,400px)] overflow-y-auto scrollbar-thin py-1"
+        className="max-h-[min(70vh,380px)] overflow-y-auto scrollbar-thin py-1.5"
       >
         {matches.map((h, i) => (
           <li
@@ -175,18 +175,22 @@ export function SearchHistoryDropdown({
             id={`${id}-${i}`}
             role="option"
             aria-selected={i === activeIndex}
-            className={cn('flex items-center hover:bg-hover', i === activeIndex && 'bg-hover')}
+            className={cn(
+              'flex items-center mx-1.5 rounded-lg transition-colors hover:bg-hover/80',
+              i === activeIndex && 'bg-hover/80'
+            )}
           >
             <button
               type="button"
-              className="flex-1 min-w-0 pl-4 pr-2 py-2.5 text-left text-sm text-content truncate"
+              className="flex flex-1 items-center gap-2.5 min-w-0 pl-2.5 pr-2 py-2 text-left text-sm text-content truncate"
               onClick={() => onPick(h.text)}
             >
-              {h.text}
+              <Icon name="search" className="w-3.5 h-3.5 text-faint shrink-0" />
+              <span className="truncate">{h.text}</span>
             </button>
             <button
               type="button"
-              className="shrink-0 p-1.5 mr-2 rounded-md text-faint hover:text-danger hover:bg-chip transition-colors"
+              className="shrink-0 p-1.5 mr-1 rounded-md text-faint hover:text-danger hover:bg-chip transition-colors"
               aria-label={`删除搜索记录 ${h.text}`}
               onClick={() => onRemove(h.text)}
             >

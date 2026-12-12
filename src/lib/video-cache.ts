@@ -34,8 +34,8 @@ export interface CacheSettings {
 export const DEFAULT_CACHE_SETTINGS: CacheSettings = {
   enabled: true,
   horizonSeconds: 300,
-  maxBytesPerEpisode: 800 * 1024 * 1024,
-  maxTotalBytes: 2 * 1024 * 1024 * 1024,
+  maxBytesPerEpisode: 1024 ** 3,
+  maxTotalBytes: 1024 ** 3,
 };
 
 const SETTINGS_KEY = 'libretv-video-cache-settings';
@@ -50,8 +50,8 @@ export function normalizeCacheSettings(input: unknown): CacheSettings {
     enabled: raw.enabled !== false,
     // 0 = 无限（铺满到片尾）；否则 60s ~ 7200s
     horizonSeconds: raw.horizonSeconds === 0 ? 0 : clamp(raw.horizonSeconds ?? DEFAULT_CACHE_SETTINGS.horizonSeconds, 60, 7200),
-    maxBytesPerEpisode: clamp(raw.maxBytesPerEpisode ?? DEFAULT_CACHE_SETTINGS.maxBytesPerEpisode, 50 * 1024 * 1024, 8 * 1024 * 1024 * 1024),
-    maxTotalBytes: clamp(raw.maxTotalBytes ?? DEFAULT_CACHE_SETTINGS.maxTotalBytes, 100 * 1024 * 1024, 20 * 1024 * 1024 * 1024),
+    maxBytesPerEpisode: clamp(raw.maxBytesPerEpisode === 800 * 1024 * 1024 ? DEFAULT_CACHE_SETTINGS.maxBytesPerEpisode : raw.maxBytesPerEpisode ?? DEFAULT_CACHE_SETTINGS.maxBytesPerEpisode, 50 * 1024 * 1024, 8 * 1024 * 1024 * 1024),
+    maxTotalBytes: clamp(raw.maxTotalBytes === 2 * 1024 ** 3 ? DEFAULT_CACHE_SETTINGS.maxTotalBytes : raw.maxTotalBytes ?? DEFAULT_CACHE_SETTINGS.maxTotalBytes, 100 * 1024 * 1024, 20 * 1024 * 1024 * 1024),
   };
 }
 

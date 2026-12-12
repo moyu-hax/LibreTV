@@ -8,9 +8,10 @@ import { formatRelativeTime, hostnameOf, validateSourceUrl, cn } from '@/lib/uti
 import { SearchInput, SectionTitle, TestBadge, useSourceTests } from './settings-shared';
 import { EmptyState } from './states';
 import { Icon } from './icon';
+import type { LiveFetchMode } from '@/lib/types';
 
 /**
- * 直播源管理（嵌入设置抽屉）：M3U 订阅的添加 / 探活 / 移除 / 导出，
+ * 直播源管理（嵌入设置抽屉）：M3U / TXT 订阅的添加 / 探活 / 移除 / 导出，
  * 以及部署者预置源展示。工具条、徽章、空态与撤销语义与点播源面板保持一致。
  */
 
@@ -29,6 +30,7 @@ interface LiveRow {
   url: string;
   label: string;
   epgUrl?: string;
+  fetchMode: LiveFetchMode;
   preset: boolean;
   lastSync?: number;
   fromSubscriptions: string[];
@@ -49,6 +51,7 @@ export function LiveSourceManager() {
       url: s.url,
       label: s.name || hostnameOf(s.url),
       epgUrl: s.epg,
+      fetchMode: s.fetchMode ?? 'proxy',
       preset: true,
       fromSubscriptions: [],
     }));
@@ -56,6 +59,7 @@ export function LiveSourceManager() {
       url: s.url,
       label: s.name || hostnameOf(s.url),
       epgUrl: s.epg,
+      fetchMode: s.fetchMode ?? 'proxy',
       preset: false,
       lastSync: s.lastSync,
       fromSubscriptions: s.fromSubscriptions,
@@ -110,7 +114,7 @@ export function LiveSourceManager() {
     <section>
       <SectionTitle
         title="直播源"
-        hint={empty ? 'M3U 订阅 · /live 页面播放' : `共 ${store.liveEnvSources.length + store.liveSubscriptions.length} 个 · 已启用 ${store.liveSelectedUrls.length}`}
+        hint={empty ? 'M3U / TXT 订阅 · /live 页面播放' : `共 ${store.liveEnvSources.length + store.liveSubscriptions.length} 个 · 已启用 ${store.liveSelectedUrls.length}`}
         extra={
           <button className="btn-primary btn-sm" onClick={() => setAdding(true)}>
             <Icon name="plus" className="w-3.5 h-3.5" />
@@ -129,11 +133,11 @@ export function LiveSourceManager() {
         }}
         onSubmit={(data) => {
           if (editing) {
-            // 编辑模式：只更新名称与 EPG（地址不可改）
-            store.updateLiveSubscription(editing, { name: data.name, epg: data.epg });
+            // 编辑模式：更新名称、EPG 与列表获取方式（地址不可改）
+            store.updateLiveSubscription(editing, { name: data.name, epg: data.epg, fetchMode: data.fetchMode });
           } else {
-            store.addLiveSubscription(data.url, data.name, data.epg);
-            void runTest(data.url, () => api.liveTest(data.url));
+            store.addLiveSubscription(data.url, data.name, data.epg, data.fetchMode);
+            void runTest(data.url, () => api.liveTest(data.url, data.fetchMode));
           }
           setAdding(false);
           setEditing(null);
@@ -144,7 +148,7 @@ export function LiveSourceManager() {
         <EmptyState
           icon="link"
           title="还没有添加任何直播源"
-          description="添加 M3U 地址后即可在「直播」页按分组浏览与播放频道；也可在「数据源订阅」中一次导入点播源与直播源；部署者还可通过 DEFAULT_LIVE_SOURCES 环境变量预置。"
+          description="添加 M3U 或“频道名,地址”TXT 列表后，即可在「直播」页按分组浏览与播放频道；也可在「数据源订阅」中一次导入点播源与直播源；部署者还可通过 DEFAULT_LIVE_SOURCES 环境变量预置。"
           action={
             <button className="btn-primary btn-sm" onClick={() => setAdding(true)}>
               添加第一个直播源
@@ -223,10 +227,27 @@ export function LiveSourceManager() {
                           {row.epgUrl && ' · 已配置节目单'}
                           {row.lastSync && ` · 同步于 ${formatRelativeTime(row.lastSync)}`}
                         </div>
+                        <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-faint">
+                          列表获取
+                          <select
+                            className="rounded border border-line bg-card px-1.5 py-0.5 text-content"
+                            value={row.fetchMode}
+                            disabled={row.preset}
+                            title={row.preset ? '部署者预置源当前使用代理获取' : '选择获取订阅列表的网络路径'}
+                            onChange={(event) =>
+                              useAppStore.getState().updateLiveSubscription(row.url, {
+                                fetchMode: event.target.value as LiveFetchMode,
+                              })
+                            }
+                          >
+                            <option value="direct">直连（浏览器）</option>
+                            <option value="proxy">代理（本站服务端）</option>
+                          </select>
+                        </label>
                       </div>
                       <TestBadge
                         state={tests[row.url]}
-                        onTest={() => runTest(row.url, () => api.liveTest(row.url))}
+                        onTest={() => runTest(row.url, () => api.liveTest(row.url, row.fetchMode))}
                         title="拉取解析并测速（频道数量与耗时）"
                         badgeWhenOk={({ count }) => `✓ ${count ?? 0} 频道`}
                       />
@@ -298,14 +319,15 @@ function LiveSourceForm({
   onSubmit,
 }: {
   visible: boolean;
-  /** 编辑模式：仅允许改名称与 EPG，地址只读 */
-  initial?: { url: string; name?: string; epg?: string };
+  /** 编辑模式：名称、EPG 和列表获取方式可改，地址只读 */
+  initial?: { url: string; name?: string; epg?: string; fetchMode?: LiveFetchMode };
   onCancel: () => void;
-  onSubmit: (data: { url: string; name?: string; epg?: string }) => void;
+  onSubmit: (data: { url: string; name?: string; epg?: string; fetchMode: LiveFetchMode }) => void;
 }) {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   const [epg, setEpg] = useState('');
+  const [fetchMode, setFetchMode] = useState<LiveFetchMode>('proxy');
   const { toast } = useToast();
 
   useEffect(() => {
@@ -313,6 +335,7 @@ function LiveSourceForm({
       setUrl(initial?.url ?? '');
       setName(initial?.name ?? '');
       setEpg(initial?.epg ?? '');
+      setFetchMode(initial?.fetchMode ?? 'proxy');
     }
   }, [visible, initial]);
 
@@ -320,7 +343,7 @@ function LiveSourceForm({
 
   const submit = () => {
     if (initial) {
-      onSubmit({ url: initial.url, name: name.trim() || undefined, epg: epg.trim() || undefined });
+      onSubmit({ url: initial.url, name: name.trim() || undefined, epg: epg.trim() || undefined, fetchMode });
       return;
     }
     const u = url.trim();
@@ -328,15 +351,15 @@ function LiveSourceForm({
       toast('订阅地址需以 http:// 或 https:// 开头', 'warning');
       return;
     }
-    onSubmit({ url: u, name: name.trim() || undefined, epg: epg.trim() || undefined });
+    onSubmit({ url: u, name: name.trim() || undefined, epg: epg.trim() || undefined, fetchMode });
   };
 
   return (
     <div className="space-y-2 border border-line rounded-lg p-3 bg-chip mb-2">
       <input
         className="input w-full disabled:opacity-60"
-        aria-label="M3U 订阅地址"
-        placeholder="M3U 订阅地址，如 https://example.com/list.m3u"
+        aria-label="直播订阅地址"
+        placeholder="M3U / TXT 直播列表地址，如 https://example.com/list.m3u"
         value={url}
         maxLength={500}
         disabled={!!initial}
@@ -359,6 +382,19 @@ function LiveSourceForm({
         maxLength={500}
         onChange={(e) => setEpg(e.target.value)}
       />
+      <label className="block text-xs text-muted">
+        列表获取方式
+        <select
+          className="input mt-1 w-full"
+          aria-label="直播订阅列表获取方式"
+          value={fetchMode}
+          onChange={(event) => setFetchMode(event.target.value as LiveFetchMode)}
+        >
+          <option value="direct">直连：浏览器直接访问（源站需允许 CORS）</option>
+          <option value="proxy">代理：由当前站点服务端获取</option>
+        </select>
+        <span className="mt-1 block text-[11px] text-faint">直连使用当前浏览器网络，需源站允许 CORS；HTTPS 页面无法直连 HTTP 订阅。代理在本地运行时由本机服务端请求，部署到 Vercel 时由 Vercel 请求。</span>
+      </label>
       <div className="flex gap-2 justify-end">
         <button className="btn-ghost btn-sm" onClick={onCancel}>
           取消

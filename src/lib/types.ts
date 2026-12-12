@@ -82,14 +82,21 @@ export interface SourceSearchOutcome {
 
 // —— 画质（按「源 + 影片」记录） ——
 
+export type PlaybackRoute = 'direct' | 'corsapi' | 'proxy';
+
 /**
  * 画质记录条目。
  * `height` 为视频高度（像素），undefined 表示探测过但测不出（单码率 m3u8 / 直链）。
- * `from` 区分来源：play 是播放器实测的真实分辨率（权威），probe 是解析 m3u8 推断值。
+ * `from` 区分正式播放与探测；只有 playable=true 证明当前浏览器实际播放过。
  */
 export interface QualityEntry {
   height?: number;
   from: 'play' | 'probe';
+  /** 仅浏览器实际解码并播放过才为 true；清单分辨率不代表可播放。 */
+  playable?: boolean;
+  /** 验证过的原始播放地址与线路，按集缓存。 */
+  playbackUrl?: string;
+  route?: PlaybackRoute;
   /**
    * 探测失败原因（如 `HTTP 403`、`请求超时`）。
    * 有值 = 这次压根没探到；无值而 height 也缺失 = 探到了但源站没写画质信息。
@@ -104,14 +111,20 @@ export interface QualityEntry {
 export interface QualityProbeItem {
   source: SourceConfig;
   id: string;
+  episodeIndex?: number;
 }
 
-/** 画质探测结果；height 缺失代表「测不出」而非失败失败（error 有值时才是失败） */
+/** 画质或试播结果；服务端只返回画质，浏览器试播才填写 playable。 */
 export interface QualityProbeResult {
   sourceKey: string;
   vodId: string;
+  episodeIndex?: number;
   height?: number;
   error?: string;
+  playable?: boolean;
+  playbackUrl?: string;
+  route?: PlaybackRoute;
+  ms?: number;
 }
 
 // —— API 响应结构 ——
@@ -156,21 +169,29 @@ export interface AuthStatusResponse {
   defaultRecommendSource: 'douban' | 'bangumi' | 'hot-list' | null;
   /** 部署者通过 DEFAULT_IMAGE_MODE 环境变量指定的封面图加载方式默认值（未配置时为 null） */
   defaultImageMode: 'direct' | 'proxy' | null;
+  /** 登录后下发的点播 CORSAPI Worker 默认配置 */
+  defaultVideoCorsApiUrl?: string;
+  defaultVideoCorsApiKey?: string;
 }
 
 // —— 直播 / IPTV ——
 
-/** 直播源（M3U 订阅）配置 */
+/** 直播订阅列表的获取方式；直连由浏览器请求，代理由本站服务端请求 */
+export type LiveFetchMode = 'direct' | 'proxy';
+
+/** 直播源（M3U / TXT 订阅）配置 */
 export interface LiveSourceConfig {
   key: string;
   name: string;
-  /** M3U 订阅地址 */
+  /** M3U 或频道名,地址 TXT 订阅地址 */
   url: string;
   /** 可选：XMLTV 节目单地址 */
   epg?: string;
+  /** 列表获取方式；未设置的旧配置按代理处理 */
+  fetchMode?: LiveFetchMode;
 }
 
-/** 单个直播频道（由 M3U 解析得到） */
+/** 单个直播频道（由 M3U / TXT 解析得到） */
 export interface LiveChannel {
   /** tvg-id 优先，缺失时由 URL 生成的稳定短 id */
   id: string;

@@ -16,9 +16,11 @@ const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) =
   ),
 });
 import { EmptyState, LoadingState, Spinner } from '@/components/states';
-import { SwitchSourceModal } from '@/components/switch-source';
+import { SourcePanel } from '@/components/source-panel';
 import { SkipMarkPanel } from '@/components/skip-mark-panel';
 import { DanmakuPanel } from '@/components/danmaku-panel';
+import { VideoEnhancePanel } from '@/components/video-enhance-panel';
+import { isEnhanceActive, presetLabelOf } from '@/lib/video-enhance';
 import { useDanmakuProfile } from '@/lib/danmaku-profile';
 import type { DanmakuSelection } from '@/lib/types';
 import {
@@ -32,9 +34,10 @@ import type { PlayerSkipApi } from '@/components/player-shell';
 import { useToast } from '@/components/toast';
 import { enqueueDownload } from '@/components/download-manager';
 import { Icon } from '@/components/icon';
+import { Switch } from '@/components/settings-shared';
 import { useAuth } from '@/components/auth';
 import { resolveSource, useAppStore } from '@/lib/store';
-import { qualityKey } from '@/lib/quality';
+import { isQualityEntryFresh, qualityKey } from '@/lib/quality';
 import {
   clearProgress,
   progressKeyOf,
@@ -72,14 +75,15 @@ function WatchContent() {
   const indexParam = parseInt(searchParams.get('index') || '0', 10) || 0;
 
   const [reversed, setReversed] = useState(false);
-  const [switchOpen, setSwitchOpen] = useState(false);
   const [skipPanelOpen, setSkipPanelOpen] = useState(false);
   const [danmakuOpen, setDanmakuOpen] = useState(false);
+  const [enhanceOpen, setEnhanceOpen] = useState(false);
   const [manualMatches, setManualMatches] = useState<Record<string, DanmakuSelection | undefined>>({});
   // 播放器对外暴露的精确时间读取接口（「记录当前」用），随播放器卸载置空
   const playerApiRef = useRef<PlayerSkipApi | null>(null);
   // 播放框：小屏「跳过标记」抽屉要按它的底边算剩余高度，避免压住画面
   const playerFrameRef = useRef<HTMLDivElement | null>(null);
+  const sourcePanelRef = useRef<HTMLDivElement | null>(null);
   const [sheetMaxHeight, setSheetMaxHeight] = useState<number | undefined>(undefined);
 
   useEffect(() => {
@@ -299,10 +303,13 @@ function WatchContent() {
 
   if (!source) {
     return (
-      <div className="flex flex-1 items-center justify-center px-4">
-        <div className="text-center max-w-md">
-          <h1 className="text-content font-medium mb-2">点播源不存在</h1>
-          <p className="text-sm text-muted mb-4">
+      <div className="flex flex-1 items-center justify-center px-4 py-16">
+        <div className="card p-8 text-center max-w-md w-full">
+          <div className="w-12 h-12 mx-auto mb-3.5 rounded-2xl bg-danger/15 text-danger flex items-center justify-center">
+            <Icon name="alert" className="w-6 h-6" />
+          </div>
+          <h1 className="text-base font-semibold text-content mb-2">点播源不存在</h1>
+          <p className="text-sm text-muted mb-5 leading-relaxed">
             该视频来自点播源「{sourceKey}」，但它可能已被删除。请在设置中重新添加后重试。
           </p>
           <Link href="/" className="btn-primary">返回首页</Link>
@@ -313,15 +320,24 @@ function WatchContent() {
 
   return (
     <div className="flex flex-1 flex-col">
-      <header className="sticky top-0 z-40 bg-surface/90 backdrop-blur border-b border-line">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 h-14 flex items-center gap-1.5 sm:gap-3">
-          <BackButton />
-          <HomeButton />
-          <div className="min-w-0">
-            <h1 className="text-sm font-medium text-content truncate">{videoTitle}</h1>
-            <p className="text-xs text-faint">
+      <header className="sticky top-0 z-40 glass-bar">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-[3.75rem] flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-0.5 rounded-full bg-chip/75 border border-line/70 p-0.5 shrink-0">
+            <BackButton />
+            <HomeButton />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-sm sm:text-base font-semibold text-content truncate">{videoTitle}</h1>
+              {episodes.length > 0 && (
+                <span className="hidden sm:inline-flex shrink-0 tag bg-accent/15 text-accent tabular-nums">
+                  第 {currentIndex + 1}/{episodes.length} 集
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-faint truncate">
               {source.name}
-              {episodes.length > 0 && ` · 第 ${currentIndex + 1}/${episodes.length} 集`}
+              {episodes.length > 0 && <span className="sm:hidden"> · 第 {currentIndex + 1}/{episodes.length} 集</span>}
             </p>
           </div>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -331,33 +347,37 @@ function WatchContent() {
                 if (!currentUrl) return;
                 enqueueDownload({
                   url: currentUrl,
-                  // 多集才带集数后缀；单集影片（含电影）文件名就是纯标题
                   title: `${videoTitle}${episodes.length > 1 ? ` 第${currentIndex + 1}集` : ''}`,
                   format: 'MP4',
                 });
-                // 「已加入下载队列」由 DownloadManager 在真正入队后提示：
-                // 这里先提示的话，用户随后取消保存位置会出现「已加入→已取消」的矛盾
               }}
             >
-              {/* 手机上顶栏放不下完整按钮：只留图标，aria-label 保证可访问性 */}
-              <Icon name="download" className="w-4 h-4 sm:hidden" />
+              <Icon name="download" className="w-4 h-4" />
               <span className="hidden sm:inline">下载本集</span>
               <span className="sr-only sm:hidden">下载本集</span>
-            </button>
-            <button className="btn-ghost btn-sm" onClick={() => setSwitchOpen(true)}>
-              切换资源
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-4">
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
-          <div>
-            <div ref={playerFrameRef} className="aspect-video bg-black rounded-lg overflow-hidden">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-5">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4 sm:gap-5">
+          <div className="min-w-0">
+            <div
+              ref={playerFrameRef}
+              className="aspect-video bg-black rounded-2xl overflow-hidden ring-1 ring-line/70 dark:ring-white/10 shadow-2xl"
+            >
               {currentUrl ? (
                 <PlayerShell
                   url={currentUrl}
+                  preferredRoute={(() => {
+                    const entry = store.qualityMap[qualityKey(sourceKey, vodId, currentIndex)];
+                    return entry?.playable && entry.playbackUrl === currentUrl && isQualityEntryFresh(entry) ? entry.route : undefined;
+                  })()}
+                  videoCorsApiUrl={store.videoCorsApiUrl}
+                  videoCorsApiKey={store.videoCorsApiKey}
+                  sourceReferer={source ? `${new URL(source.url).origin}/` : undefined}
+                  p2pEnabled={store.p2pEnabled}
                   title={videoTitle}
                   comments={danmakuQuery.data?.comments}
                   danmakuControls={<>
@@ -385,6 +405,11 @@ function WatchContent() {
                   autoSkipSegments={store.autoSkipSegments}
                   volumeBoost={store.volumeBoost}
                   miniProgressBar={store.miniProgressBar}
+                  preferHighestQuality={store.preferHighestQuality}
+                  playbackBufferMode={store.playbackBufferMode}
+                  videoEnhance={store.videoEnhance}
+                  enhanceOpen={enhanceOpen}
+                  onEnhanceOpenChange={setEnhanceOpen}
                   pendingStart={pendingStart}
                   onPendingStart={setPendingStart}
                   onPlayerApi={(api) => { playerApiRef.current = api; }}
@@ -400,45 +425,60 @@ function WatchContent() {
                   hasNextEpisode={episodes.length > 0 && currentIndex < episodes.length - 1}
                   onPrevEpisode={() => goEpisode(currentIndex - 1)}
                   onNextEpisode={() => goEpisode(currentIndex + 1)}
-                  onQuality={(height) => {
-                    // 播放实测是最权威的画质来源，回写后搜索列表里该「源 + 影片」直接显示
+                  onQuality={(height, route) => {
                     if (!sourceKey || !vodId) return;
                     useAppStore.getState().setQuality({
-                      [qualityKey(sourceKey, vodId)]: { height, from: 'play', timestamp: Date.now() },
+                      [qualityKey(sourceKey, vodId, currentIndex)]: { height, from: 'play', playable: true, playbackUrl: currentUrl, route, timestamp: Date.now() },
                     });
+                  }}
+                  onRequestSwitchSource={(reason) => {
+                    if (sourceKey && vodId) useAppStore.getState().setQuality({
+                      [qualityKey(sourceKey, vodId, currentIndex)]: { from: 'play', playable: false, error: reason, timestamp: Date.now() },
+                    });
+                    sourcePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                   }}
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center">
+                <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-neutral-950 to-black">
                   {detailQuery.isLoading ? (
-                    <Spinner size="lg" />
+                    <Spinner size="lg" tone="onDark" />
                   ) : (
-                    <p className="text-faint text-sm">
-                      {detailQuery.isError ? '视频加载失败，请尝试其他资源' : '无可用播放地址'}
-                    </p>
+                    <>
+                      <div className="w-12 h-12 rounded-2xl bg-white/5 ring-1 ring-white/10 flex items-center justify-center text-white/50">
+                        <Icon name="film" className="w-6 h-6" />
+                      </div>
+                      <p className="text-white/60 text-sm">
+                        {detailQuery.isError ? '视频加载失败，请尝试切换其他资源' : '无可用播放地址'}
+                      </p>
+                    </>
                   )}
                 </div>
               )}
             </div>
 
-            {/* 操作栏 */}
-            <div className="flex flex-wrap items-center gap-2 mt-3">
+            {/* 影院操作条 */}
+            <div className="mt-3.5 rounded-2xl bg-surface-raised/90 border border-line/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 shadow-soft-card dark:shadow-none">
+              <div className="inline-flex items-center gap-1">
+                <button
+                  className="btn-ghost btn-sm"
+                  disabled={currentIndex <= 0}
+                  onClick={() => goEpisode(currentIndex - 1)}
+                >
+                  上一集
+                </button>
+                <button
+                  className="btn-ghost btn-sm"
+                  disabled={episodes.length === 0 || currentIndex >= episodes.length - 1}
+                  onClick={() => goEpisode(currentIndex + 1)}
+                >
+                  下一集
+                </button>
+              </div>
               <button
-                className="btn-ghost btn-sm"
-                disabled={currentIndex <= 0}
-                onClick={() => goEpisode(currentIndex - 1)}
-              >
-                上一集
-              </button>
-              <button
-                className="btn-ghost btn-sm"
-                disabled={episodes.length === 0 || currentIndex >= episodes.length - 1}
-                onClick={() => goEpisode(currentIndex + 1)}
-              >
-                下一集
-              </button>
-              <button
-                className={cn('btn-ghost btn-sm', skipPanelOpen && 'bg-chip text-content')}
+                className={cn(
+                  'btn-ghost btn-sm',
+                  skipPanelOpen && '!border-accent/50 !bg-accent/10 !text-accent'
+                )}
                 aria-expanded={skipPanelOpen}
                 aria-haspopup="dialog"
                 onClick={() => setSkipPanelOpen((v) => !v)}
@@ -448,22 +488,56 @@ function WatchContent() {
                     : '标记片头 / 中段 / 片尾，供本剧各集自动跳过'
                 }
               >
-                跳过标记{markedCount > 0 ? ` (${markedCount})` : ''}
+                跳过标记
+                {markedCount > 0 && (
+                  <span className="rounded-full bg-accent/15 text-accent px-1.5 text-[10px] font-semibold tabular-nums">
+                    {markedCount}
+                  </span>
+                )}
                 {markedCount > 0 && skipMark?.enabled === false && (
-                  <span className="ml-1 inline-block size-1.5 rounded-full bg-faint" aria-label="本剧跳过已关闭" />
+                  <span className="ml-0.5 inline-block size-1.5 rounded-full bg-faint" aria-label="本剧跳过已关闭" />
                 )}
               </button>
-              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted">
-                <input type="checkbox" className="h-3.5 w-3.5 accent-[#2563eb]" checked={store.autoplayNext}
-                  onChange={(e) => store.updateSettings({ autoplayNext: e.target.checked })} />
-                自动连播
-              </label>
+              <button
+                type="button"
+                className={cn(
+                  'btn-ghost btn-sm',
+                  (enhanceOpen || isEnhanceActive(store.videoEnhance)) && '!border-accent/50 !bg-accent/10 !text-accent'
+                )}
+                aria-expanded={enhanceOpen}
+                aria-haspopup="dialog"
+                onClick={() => setEnhanceOpen((v) => !v)}
+                title="调整清晰度策略与本地实时画质增强（锐化 / 对比度 / 饱和度）"
+              >
+                <Icon name="sparkles" className="w-3.5 h-3.5" />
+                <span>
+                  {isEnhanceActive(store.videoEnhance)
+                    ? `画质 · ${presetLabelOf(store.videoEnhance)}`
+                    : '画质增强'}
+                </span>
+              </button>
+              <div className="ml-auto flex items-center gap-2 text-xs text-muted">
+                <span>自动连播</span>
+                <Switch
+                  label="自动连播"
+                  checked={store.autoplayNext}
+                  onChange={(v) => store.updateSettings({ autoplayNext: v })}
+                />
+              </div>
             </div>
 
             {store.danmaku.enabled && currentUrl && (
-              <div className="mt-2 flex items-center gap-2 text-xs text-muted" role="status">
-                {danmakuQuery.isFetching && <Spinner size="sm" />}
-                <span className="min-w-0 break-words">{manual && '手动匹配 · '}{danmakuStatus}
+              <div
+                className="mt-2.5 flex items-center gap-2 rounded-xl border border-line/70 bg-chip/50 px-3 py-2 text-xs text-muted"
+                role="status"
+              >
+                {danmakuQuery.isFetching ? (
+                  <Spinner size="sm" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden />
+                )}
+                <span className="min-w-0 break-words">
+                  {manual && '手动匹配 · '}{danmakuStatus}
                   {commentCount !== undefined && !danmakuQuery.isFetching && !danmakuQuery.isError && (commentCount ? ` · ${commentCount} 条弹幕` : ' · 暂无弹幕')}
                 </span>
               </div>
@@ -490,62 +564,75 @@ function WatchContent() {
             />
           </div>
 
-          {/* 剧集侧栏 */}
-          <aside className="bg-surface-raised rounded-lg p-3 h-fit">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <h2 className="text-sm font-semibold text-content">
-                剧集列表{episodes.length > 0 && `（${episodes.length}）`}
-              </h2>
-              {/* 排列开关紧贴它所作用的列表：放在这里才看得出它管的是这一栏的顺序 */}
-              {episodes.length > 1 && (
-                <button
-                  className="btn-ghost btn-sm shrink-0"
-                  onClick={() => setReversed((v) => !v)}
-                  aria-label={reversed ? '切换为正序排列' : '切换为倒序排列'}
-                  title="调整剧集列表的排列顺序"
-                >
-                  <Icon
-                    name="arrowDown"
-                    className={cn('w-3.5 h-3.5 transition-transform', reversed && 'rotate-180')}
-                  />
-                  {reversed ? '正序排列' : '倒序排列'}
-                </button>
-              )}
-            </div>
-            {episodes.length === 0 ? (
-              detailQuery.isLoading ? (
-                <LoadingState />
-              ) : (
-                <EmptyState variant="plain" title={detailQuery.isError ? '获取剧集失败' : '暂无剧集信息'} />
-              )
-            ) : (
-              <div className="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-4 gap-1.5 max-h-[65vh] overflow-y-auto scrollbar-thin pr-1">
-                {orderedEpisodes.map((realIndex) => (
-                  <EpisodeButton
-                    key={realIndex}
-                    index={realIndex}
-                    active={realIndex === currentIndex}
-                    onClick={() => goEpisode(realIndex)}
-                  />
-                ))}
+          <aside className="space-y-4 min-w-0 h-fit">
+            {source && vodId && verified && (
+              <div ref={sourcePanelRef}>
+                <SourcePanel currentTitle={videoTitle} currentSource={source} currentVodId={vodId} currentIndex={currentIndex} />
               </div>
             )}
-            <p className="hidden md:block text-[10px] text-faint mt-3 leading-relaxed">
-              快捷键：空格 播放/暂停 · ←/→ 快退/快进 5s · ↑/↓ 音量 · F 全屏 · Alt+←/→ 切换集数
-            </p>
+            <section className="bg-surface-raised/90 border border-line/80 rounded-2xl p-4 shadow-soft-card dark:shadow-cinema-card" aria-label="剧集列表">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-content">剧集列表</h2>
+                  {episodes.length > 0 && (
+                    <span className="tag bg-chip border border-line/70 text-faint tabular-nums">
+                      {episodes.length} 集
+                    </span>
+                  )}
+                </div>
+                {episodes.length > 1 && (
+                  <button
+                    className="btn-ghost btn-sm shrink-0"
+                    onClick={() => setReversed((v) => !v)}
+                    aria-label={reversed ? '切换为正序排列' : '切换为倒序排列'}
+                    title="调整剧集列表的排列顺序"
+                  >
+                    <Icon
+                      name="arrowDown"
+                      className={cn('w-3.5 h-3.5 transition-transform duration-200', reversed && 'rotate-180')}
+                    />
+                    {reversed ? '正序' : '倒序'}
+                  </button>
+                )}
+              </div>
+              {episodes.length === 0 ? (
+                detailQuery.isLoading ? (
+                  <LoadingState />
+                ) : (
+                  <EmptyState variant="plain" title={detailQuery.isError ? '获取剧集失败' : '暂无剧集信息'} />
+                )
+              ) : (
+                <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-4 gap-2 max-h-[60vh] overflow-y-auto scrollbar-thin pr-1">
+                  {orderedEpisodes.map((realIndex) => (
+                    <EpisodeButton
+                      key={realIndex}
+                      index={realIndex}
+                      active={realIndex === currentIndex}
+                      onClick={() => goEpisode(realIndex)}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="hidden md:flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-4 pt-3 border-t border-line/60 text-[11px] text-faint">
+                <span className="inline-flex items-center gap-1"><kbd className="kbd">Space</kbd> 播放</span>
+                <span className="inline-flex items-center gap-1"><kbd className="kbd">←/→</kbd> 5s</span>
+                <span className="inline-flex items-center gap-1"><kbd className="kbd">F</kbd> 全屏</span>
+                <span className="inline-flex items-center gap-1"><kbd className="kbd">Alt+←/→</kbd> 换集</span>
+              </div>
+            </section>
           </aside>
         </div>
       </main>
 
-      {switchOpen && (
-        <SwitchSourceModal
-          currentTitle={videoTitle}
-          currentSourceKey={sourceKey}
-          currentVodId={vodId}
-          currentIndex={currentIndex}
-          onClose={() => setSwitchOpen(false)}
+      {!currentUrl && enhanceOpen && (
+        <VideoEnhancePanel
+          hlsLevels={[]}
+          selectedLevel={-1}
+          onSelectLevel={() => {}}
+          onClose={() => setEnhanceOpen(false)}
         />
       )}
+
     </div>
   );
 }
@@ -561,7 +648,10 @@ function EpisodeButton({ index, active, onClick }: { index: number; active: bool
   return (
     <button
       ref={ref}
-      className={cn('btn btn-sm !px-1', active ? 'episode-active' : 'btn-ghost')}
+      className={cn(
+        'btn h-9 !px-1 text-xs font-medium tabular-nums rounded-xl',
+        active ? 'episode-active' : 'btn-ghost'
+      )}
       onClick={onClick}
     >
       {index + 1}
@@ -573,14 +663,14 @@ function BackButton() {
   const router = useRouter();
   return (
     <button
-      className="p-2 -ml-2 rounded-md text-muted hover:text-content hover:bg-hover transition-colors"
+      className="p-2 rounded-full text-muted hover:text-content hover:bg-hover transition-colors"
       onClick={() => {
         if (window.history.length > 1) router.back();
         else router.push('/');
       }}
       aria-label="返回"
     >
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
       </svg>
     </button>
@@ -592,11 +682,11 @@ function HomeButton() {
   return (
     <Link
       href="/"
-      className="p-2 rounded-md text-muted hover:text-content hover:bg-hover transition-colors"
+      className="p-2 rounded-full text-muted hover:text-content hover:bg-hover transition-colors"
       aria-label="回首页"
       title="回首页"
     >
-      <Icon name="home" className="w-5 h-5" />
+      <Icon name="home" className="w-4 h-4" />
     </Link>
   );
 }

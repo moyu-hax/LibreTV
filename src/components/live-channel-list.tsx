@@ -18,6 +18,7 @@ import {
 import { useLiveProbe, type ProbeResult } from './use-live-probe';
 import type { LiveChannel } from '@/lib/types';
 import { EmptyState } from './states';
+import { Icon } from './icon';
 
 /**
  * 直播频道侧栏：全部/收藏/最近三个视图 + 分组折叠菜单 + 关键字搜索 + 排序。
@@ -309,51 +310,59 @@ export function LiveChannelList({ channels, groups, currentUrl, onSelect, onFilt
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* 视图 tab */}
-      <div className="flex items-center gap-1 px-3 pt-2.5 pb-2 border-b border-line shrink-0">
-        {(
-          [
-            ['all', `全部${channels.length ? ` ${channels.length}` : ''}`],
-            ['fav', `收藏${liveFavorites.length ? ` ${liveFavorites.length}` : ''}`],
-            ['recent', '最近'],
-          ] as [View, string][]
-        ).map(([v, label]) => (
-          <button
-            key={v}
-            className={cn(
-              'px-2.5 py-1 rounded-md text-xs transition-colors',
-              view === v ? 'bg-accent/10 text-accent font-medium' : 'text-muted hover:text-content hover:bg-hover'
-            )}
-            onClick={() => setView(v)}
-          >
-            {label}
-          </button>
-        ))}
+      {/* 视图分段 tab */}
+      <div className="px-3 pt-3 pb-2.5 border-b border-line/70 shrink-0">
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-chip/80 border border-line/60 p-1">
+          {(
+            [
+              ['all', `全部${channels.length ? ` ${channels.length}` : ''}`],
+              ['fav', `收藏${liveFavorites.length ? ` ${liveFavorites.length}` : ''}`],
+              ['recent', '最近'],
+            ] as [View, string][]
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              className={cn(
+                'px-2 py-1.5 rounded-lg text-xs font-medium transition-all tabular-nums truncate',
+                view === v
+                  ? 'bg-surface-raised text-accent shadow-sm ring-1 ring-line/70'
+                  : 'text-muted hover:text-content'
+              )}
+              onClick={() => setView(v)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* 搜索 + 排序 */}
-      <div className="px-3 py-2 shrink-0 flex items-center gap-1.5">
-        <input
-          className="input w-full !py-1.5 text-xs"
-          placeholder="搜索频道 / tvg-id / 分组..."
-          value={keyword}
-          maxLength={60}
-          onChange={(e) => setKeyword(e.target.value)}
-          onKeyDown={(e) => {
-            // 搜索框内按 ↓ 进入列表光标导航；落点取第一个频道行
-            // （分组行也在 rows 里，第 0 行不一定是频道）
-            if (e.key === 'ArrowDown' && rows.length > 0) {
-              e.preventDefault();
-              const first = rows.findIndex((r) => r.kind === 'channel');
-              const target = first >= 0 ? first : 0;
-              setCursor(target);
-              scrollToRow(target);
-              listRef.current?.focus();
-            }
-          }}
-        />
+      <div className="px-3 pt-2.5 pb-2 shrink-0 flex items-center gap-1.5">
+        <div className="relative flex-1 min-w-0">
+          <Icon
+            name="search"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-faint"
+          />
+          <input
+            className="input w-full !pl-8 !py-1.5 text-xs"
+            placeholder="搜索频道 / 分组..."
+            value={keyword}
+            maxLength={60}
+            onChange={(e) => setKeyword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' && rows.length > 0) {
+                e.preventDefault();
+                const first = rows.findIndex((r) => r.kind === 'channel');
+                const target = first >= 0 ? first : 0;
+                setCursor(target);
+                scrollToRow(target);
+                listRef.current?.focus();
+              }
+            }}
+          />
+        </div>
         <Dropdown
-          className="shrink-0 [&>button]:!py-1.5 [&>button]:!px-2 [&>button]:text-xs"
+          className="shrink-0 [&>button]:!py-1.5 [&>button]:!px-2.5 [&>button]:text-xs"
           value={sortMode}
           ariaLabel="排序方式"
           onChange={(v) => setSortMode(v as LiveSortMode)}
@@ -533,14 +542,14 @@ function GroupRow({
       type="button"
       aria-expanded={expanded}
       className={cn(
-        'w-full flex items-center gap-2 px-2 py-2 rounded-md text-left transition-colors',
-        expanded ? 'bg-accent/10' : 'hover:bg-hover',
+        'w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left transition-colors',
+        expanded ? 'bg-accent/10 text-accent' : 'hover:bg-hover/70',
         cursor && 'ring-1 ring-accent/70'
       )}
       onClick={onClick}
     >
       <svg
-        className={cn('w-3.5 h-3.5 shrink-0 text-muted transition-transform', expanded && 'rotate-90')}
+        className={cn('w-3.5 h-3.5 shrink-0 text-muted transition-transform duration-150', expanded && 'rotate-90 text-accent')}
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -550,7 +559,7 @@ function GroupRow({
         <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
       </svg>
       <span className="flex-1 min-w-0 truncate text-xs font-medium text-content">{label}</span>
-      <span className="shrink-0 text-[10px] text-faint tabular-nums">{count}</span>
+      <span className="shrink-0 rounded-full bg-chip px-1.5 py-0.5 text-[10px] text-faint tabular-nums">{count}</span>
     </button>
   );
 }
@@ -616,8 +625,8 @@ const ChannelRow = memo(function ChannelRow({
           键盘操作由外层列表容器的 ↑↓ 导航提供 */}
       <div
         className={cn(
-          'group flex items-center gap-2.5 px-2 py-2 rounded-md cursor-pointer transition-colors relative',
-          active ? 'bg-accent/10' : 'hover:bg-hover',
+          'group flex items-center gap-2.5 px-2.5 py-2 rounded-xl cursor-pointer transition-colors relative',
+          active ? 'bg-accent/15' : 'hover:bg-hover/70',
           cursor && 'ring-1 ring-accent/70'
         )}
         onClick={() => onSelect(channel)}
@@ -625,12 +634,12 @@ const ChannelRow = memo(function ChannelRow({
         {/* 当前播放高亮竖条 */}
         <span
           className={cn(
-            'absolute left-0 top-1/2 -translate-y-1/2 w-[3px] rounded-full bg-accent transition-all duration-200',
+            'absolute left-0.5 top-1/2 -translate-y-1/2 w-[3px] rounded-full bg-accent transition-all duration-200',
             active ? 'h-5 opacity-100' : 'h-0 opacity-0'
           )}
         />
         {/* 台标 */}
-        <div className="w-7 h-7 shrink-0 rounded bg-chip flex items-center justify-center overflow-hidden">
+        <div className="w-8 h-8 shrink-0 rounded-lg bg-chip ring-1 ring-line/60 flex items-center justify-center overflow-hidden">
           {logo && !logoFailed ? (
             <SmartImage
               url={logo}

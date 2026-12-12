@@ -210,7 +210,7 @@ export function Drawer({
       {modal && (
         <div
           className={cn(
-            'absolute inset-0 bg-black/60 transition-opacity duration-200',
+            'absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-200',
             entered ? 'opacity-100' : 'opacity-0'
           )}
           onClick={closeOnOverlay ? onClose : undefined}
@@ -224,16 +224,16 @@ export function Drawer({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          'absolute right-0 top-0 h-full w-full bg-surface-raised border-l border-line flex flex-col outline-none',
+          'absolute right-0 top-0 h-full w-full bg-surface-raised/95 backdrop-blur-xl border-l border-line/80 flex flex-col outline-none shadow-2xl',
           'transition-transform duration-200 ease-out',
           width,
           !modal && 'pointer-events-auto shadow-2xl',
           // 小屏底部抽屉：占下半屏、贴底、顶部圆角，留出上半屏给画面
           mobileSheet &&
-            'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-auto max-lg:max-h-[60vh] max-lg:max-w-none max-lg:rounded-t-xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
+            'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-auto max-lg:max-h-[60vh] max-lg:max-w-none max-lg:rounded-t-2xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
           // 近全屏底部面板：单列设置项在手机上需要完整高度可用
           mobileFull &&
-            'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-[92dvh] max-lg:max-h-[92dvh] max-lg:max-w-none max-lg:rounded-t-xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
+            'max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:h-[92dvh] max-lg:max-h-[92dvh] max-lg:max-w-none max-lg:rounded-t-2xl max-lg:border-t max-lg:border-l-0 max-lg:pb-[env(safe-area-inset-bottom)]',
           entered
             ? 'translate-x-0 max-lg:translate-y-0'
             : cn('translate-x-full', (mobileSheet || mobileFull) && 'max-lg:translate-x-0 max-lg:translate-y-full')
@@ -241,10 +241,8 @@ export function Drawer({
         style={panelStyle}
       >
         {mobileFull && (
-          /* 顶部把手：按住下滑可关闭面板（阈值见 DRAG_CLOSE_PX），仅近全屏移动形态出现。
-             touch-none 让浏览器把这段手势交给我们而不是拿去滚动页面。 */
           <div
-            className="hidden max-lg:flex shrink-0 justify-center pt-2 pb-0.5 touch-none select-none cursor-grab active:cursor-grabbing"
+            className="hidden max-lg:flex shrink-0 justify-center pt-2.5 pb-1 touch-none select-none cursor-grab active:cursor-grabbing"
             aria-hidden
             onPointerDown={beginDrag}
             onPointerMove={moveDrag}
@@ -254,25 +252,25 @@ export function Drawer({
             <span className="h-1 w-10 rounded-full bg-line" />
           </div>
         )}
-        <div className="shrink-0 px-4 py-2.5 border-b border-line flex items-center justify-between">
-          <h2 className="font-semibold text-content">{title}</h2>
+        <div className="shrink-0 px-5 py-3.5 border-b border-line/70 flex items-center justify-between">
+          <h2 className="text-base font-semibold tracking-tight text-content">{title}</h2>
           <button
-            className="p-1.5 rounded-md text-muted hover:text-content hover:bg-hover transition-colors"
+            className="p-1.5 rounded-full text-muted hover:text-content hover:bg-hover transition-colors"
             onClick={onClose}
             aria-label="关闭"
           >
-            <Icon name="close" />
+            <Icon name="close" className="w-4 h-4" />
           </button>
         </div>
-        {subheader && <div className="shrink-0 px-4 py-2.5 border-b border-line bg-surface-raised">{subheader}</div>}
-        {/* 唯一滚动区：内容再长也只在这一层滚动，避免与列表内滚形成嵌套滚动 */}
+        {subheader && <div className="shrink-0 px-5 py-3 border-b border-line/70 bg-surface/50">{subheader}</div>}
+        {/* 唯一滚动区 */}
         <div
           ref={contentRef}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain scrollbar-thin px-4 pt-4 pb-6 max-lg:pt-3 max-lg:pb-3"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain scrollbar-thin px-5 pt-4 pb-6 max-lg:pt-3 max-lg:pb-3"
         >
           {children}
         </div>
-        {footer && <div className="shrink-0 border-t border-line bg-surface-raised px-4 py-3">{footer}</div>}
+        {footer && <div className="shrink-0 border-t border-line/70 bg-surface/70 px-5 py-3.5">{footer}</div>}
       </div>
     </div>
   );

@@ -84,11 +84,17 @@ export async function handleProxyRequest(req: Request, targetUrl: string): Promi
   }
 
   const headers: Record<string, string> = { 'User-Agent': UA, Accept: '*/*' };
-  try {
-    if (isDoubanHost(new URL(targetUrl).hostname)) {
-      headers.Referer = 'https://movie.douban.com/';
+  const target = new URL(targetUrl);
+  const referer = new URL(req.url).searchParams.get('referer');
+  if (isDoubanHost(target.hostname)) {
+    headers.Referer = 'https://movie.douban.com/';
+  } else if (referer) {
+    // 仅发送源站根地址，跟随 m3u8 继续传给分片/key/init 请求。
+    if (!/^https?:\/\//i.test(referer) || !URL.canParse(referer)) {
+      return new NextResponse('无效的 Referer', { status: 400 });
     }
-  } catch { /* 忽略非法 URL */ }
+    headers.Referer = `${new URL(referer).origin}/`;
+  }
 
   const range = req.headers.get('range');
   if (range) headers.Range = range;
@@ -100,8 +106,8 @@ export async function handleProxyRequest(req: Request, targetUrl: string): Promi
     try {
       const result = await fetchWithSafeRedirects(targetUrl, {
         headers,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
+        signal: req.signal,
+      }, { headerTimeoutMs: TIMEOUT_MS });
       response = result.res;
       finalUrl = result.finalUrl;
       lastError = null;
@@ -120,12 +126,15 @@ export async function handleProxyRequest(req: Request, targetUrl: string): Promi
   const contentType = response.headers.get('content-type') || '';
   const isM3u8 =
     contentType.includes('mpegurl') || contentType.includes('x-mpegurl') ||
-    targetUrl.toLowerCase().endsWith('.m3u8');
+    target.pathname.toLowerCase().endsWith('.m3u8');
 
   // m3u8 文本：重写为代理地址（以重定向后的最终 URL 为 base 解析相对地址）
   if (isM3u8) {
     const text = await response.text();
-    return new NextResponse(rewriteM3u8(text, finalUrl), {
+    const prefix = headers.Referer
+      ? `/api/proxy?referer=${encodeURIComponent(headers.Referer)}&url=`
+      : undefined;
+    return new NextResponse(rewriteM3u8(text, finalUrl, 0, prefix), {
       status: response.status,
       headers: {
         'Content-Type': 'application/vnd.apple.mpegurl',
@@ -145,7 +154,7 @@ export async function handleProxyRequest(req: Request, targetUrl: string): Promi
   // 图片基本不变：长缓存交给浏览器与边缘 CDN（分片 / key 仍保守 1 小时）
   outHeaders.set(
     'Cache-Control',
-    contentType.startsWith('image/') ? 'public, max-age=2592000' : 'public, max-age=3600'
+    !response.ok ? 'no-store' : contentType.startsWith('image/') ? 'public, max-age=2592000' : 'public, max-age=3600'
   );
   outHeaders.set('Access-Control-Allow-Origin', '*');
 
@@ -158,9 +167,7 @@ export async function handleProxyRequest(req: Request, targetUrl: string): Promi
 /**
  * 直播流专用长连接代理（不复用 /api/proxy）：
  *
- * /api/proxy 的 AbortSignal.timeout(TIMEOUT_MS) 作用于整个响应流，
- * 8 秒后即切断长连接——对 HTTP-FLV（单一无限长连接）是致命的。
- * 本路由改为「仅对响应头等待设超时」（fetchWithSafeRedirects 的
+ * 点播和直播均「仅对响应头等待设超时」（fetchWithSafeRedirects 的
  * headerTimeoutMs）：fetch 拿到响应头后立即清除计时器，
  * 之后 body 无限时长流式透传，直到客户端断开。
  *

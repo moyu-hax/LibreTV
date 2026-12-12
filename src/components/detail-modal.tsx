@@ -116,18 +116,15 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
 
   // 备注与卡片同源，同样归一化，避免同一部剧在两处显示不同文案
   const remarks = formatRemarks(info?.remarks);
-  const metaRows = [
-    info?.typeName && ['类型', info.typeName],
-    info?.year && ['年份', info.year],
-    info?.area && ['地区', info.area],
+  const pillTags = [info?.typeName, info?.year, info?.area, remarks].filter(Boolean) as string[];
+  const creditRows = [
     info?.director && ['导演', info.director],
     info?.actor && ['主演', info.actor],
-    remarks && ['备注', remarks],
   ].filter(Boolean) as [string, string][];
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-start justify-center sm:overflow-y-auto bg-black/80 sm:py-10 px-0 sm:px-4 animate-fade-in"
+      className="fixed inset-0 z-[60] flex items-end sm:items-start justify-center sm:overflow-y-auto bg-black/75 backdrop-blur-sm sm:py-10 px-0 sm:px-4 animate-fade-in"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -135,25 +132,25 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
       <div
         ref={panelRef}
         tabIndex={-1}
-        // 手机：贴底全宽底部面板（顶部圆角 + 安全区）；平板/桌面：居中弹窗
-        className="bg-surface-raised rounded-t-2xl sm:rounded-xl w-full max-w-3xl shadow-2xl animate-slide-up outline-none max-h-[92dvh] sm:max-h-none flex flex-col"
+        className="relative bg-surface-raised/95 backdrop-blur-xl border border-line/80 rounded-t-2xl sm:rounded-2xl w-full max-w-3xl shadow-2xl animate-slide-up outline-none max-h-[92dvh] sm:max-h-none flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label={`${item.name} 详情`}
       >
-        <div className="flex items-start justify-between gap-4 p-5 pb-3 border-b border-line shrink-0">
+        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-line/70 shrink-0">
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-content break-words">{item.name}</h2>
-            <span className="text-sm text-faint">{item.sourceName}</span>
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-content break-words">{item.name}</h2>
+            <span className="inline-flex items-center gap-1.5 mt-0.5 text-xs text-faint">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden />
+              {item.sourceName}
+            </span>
           </div>
           <button
-            className="p-1.5 rounded-md text-muted hover:text-content hover:bg-hover shrink-0"
+            className="p-2 rounded-full text-muted hover:text-content hover:bg-hover transition-colors shrink-0"
             onClick={onClose}
             aria-label="关闭"
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <Icon name="close" className="w-4 h-4" />
           </button>
         </div>
 
@@ -164,34 +161,58 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
 
           {!loading && !error && detail && (
             <>
-              <div className="flex gap-4 mb-4">
+              <div className="relative flex flex-col sm:flex-row gap-4 sm:gap-5 mb-5 p-4 rounded-2xl bg-card/80 border border-line/70 overflow-hidden">
                 {item?.pic && !posterFailed && (
                   <SmartImage
                     url={item.pic}
                     mode={store.imageProxyMode}
                     customProxy={store.customImageProxy}
                     alt={item.name}
-                    // self-start 不能省：这一行是 flex（默认 align-items: stretch），
-                    // 少了它海报会被信息列的高度拉变形，aspect-[2/3] 让位给拉伸高度，
-                    // 手机与桌面同样中招（原实现的 self-center sm:self-start 就是干这个的）。
-                    className="w-20 sm:w-32 aspect-[2/3] object-cover rounded-lg bg-chip shrink-0 self-start"
+                    className="w-24 sm:w-32 aspect-[2/3] object-cover rounded-xl bg-chip ring-1 ring-line/70 shadow-md shrink-0 self-start"
                     loading="eager"
                     onExhausted={() => setPosterFailed(true)}
                   />
                 )}
-                <div className="min-w-0 space-y-3">
-                  {metaRows.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm">
-                      {metaRows.map(([k, v]) => (
+                <div className="min-w-0 flex-1 flex flex-col gap-2.5">
+                  {pillTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {pillTags.map((t, idx) => (
+                        <span
+                          key={`${t}-${idx}`}
+                          className={cn(
+                            'tag',
+                            idx === 0 ? 'bg-accent/15 text-accent' : 'bg-chip border border-line/60 text-muted'
+                          )}
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {creditRows.length > 0 && (
+                    <div className="space-y-1 text-xs sm:text-sm">
+                      {creditRows.map(([k, v]) => (
                         <div key={k} className="truncate" title={`${k}: ${v}`}>
-                          <span className="text-faint">{k}:</span>{' '}
+                          <span className="text-faint">{k}：</span>
                           <span className="text-content">{v}</span>
                         </div>
                       ))}
                     </div>
                   )}
                   {info?.desc && (
-                    <p className="text-sm text-muted leading-relaxed line-clamp-3">{info.desc}</p>
+                    <p className="text-xs sm:text-sm text-muted leading-relaxed line-clamp-3">{info.desc}</p>
+                  )}
+                  {episodes.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 mt-auto">
+                      <button type="button" className="btn-primary" onClick={() => play(0)}>
+                        <Icon name="play" className="w-4 h-4" />
+                        立即播放{detail.episodes.length > 1 ? ' 第 1 集' : ''}
+                      </button>
+                      <button type="button" className="btn-ghost" onClick={copyLinks}>
+                        <Icon name="link" className="w-4 h-4" />
+                        复制全部链接
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -200,6 +221,12 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-content">选集播放</h3>
+                      <span className="tag bg-chip border border-line/70 text-faint tabular-nums">
+                        共 {episodes.length} 集
+                      </span>
+                    </div>
+                    {episodes.length > 1 && (
                       <button
                         className="btn-ghost btn-sm"
                         onClick={() => setReversed((v) => !v)}
@@ -208,23 +235,19 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
                       >
                         <Icon
                           name="arrowDown"
-                          className={cn('w-3.5 h-3.5 transition-transform', reversed && 'rotate-180')}
+                          className={cn('w-3.5 h-3.5 transition-transform duration-200', reversed && 'rotate-180')}
                         />
                         {reversed ? '正序排列' : '倒序排列'}
                       </button>
-                      <span className="text-sm text-faint">共 {episodes.length} 集</span>
-                    </div>
-                    <button className="btn-primary btn-sm" onClick={copyLinks}>
-                      复制链接
-                    </button>
+                    )}
                   </div>
-                  <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 gap-2 max-h-[40vh] overflow-y-auto scrollbar-thin pr-1">
+                  <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2 max-h-[38vh] overflow-y-auto scrollbar-thin pr-1">
                     {episodes.map((_, i) => {
                       const realIndex = reversed ? detail.episodes.length - 1 - i : i;
                       return (
                         <button
                           key={realIndex}
-                          className="btn-ghost btn-sm !px-1 text-center"
+                          className="btn-ghost h-9 !px-1 text-xs font-medium tabular-nums rounded-xl hover:border-accent/50 hover:text-accent"
                           onClick={() => play(realIndex)}
                         >
                           {realIndex + 1}

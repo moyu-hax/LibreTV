@@ -2,17 +2,49 @@ import { describe, expect, it } from 'vitest';
 import {
   QUALITY_FAIL_TTL_MS,
   QUALITY_TTL_MS,
+  PLAYABILITY_TTL_MS,
   describeQualityBadge,
   failureReasonLabel,
   inferHeightFromBitrate,
   isQualityEntryFresh,
   isRetryableTimeout,
   mergeQualityEntries,
+  qualityKey,
   qualityLabel,
   summarizeQuality,
 } from './quality';
 import { parseBestHeight, parseMediaPlaylist } from './quality-probe';
 import type { QualityEntry } from './types';
+
+describe('可播放状态', () => {
+  const now = 1_700_000_000_000;
+  it('按集缓存，首集兼容旧键，其他集不能复用首集结论', () => {
+    expect(qualityKey('s', 'v')).toBe('s:v');
+    expect(qualityKey('s', 'v', 1)).toBe('s:v:1');
+  });
+  it('旧的实测高清不能盖过最新试播失败', () => {
+    const result = mergeQualityEntries({ k: { from: 'play', height: 1080, playable: true, timestamp: now } },
+      { k: { from: 'probe', playable: false, error: '分片 403', timestamp: now + 1 } }, now + 1);
+    expect(result.k).toMatchObject({ height: 1080, playable: false });
+    expect(describeQualityBadge(result.k)?.kind).toBe('failed');
+    expect(summarizeQuality([result.k])).toMatchObject({ best: undefined, known: 0, failed: 1 });
+  });
+  it('可播放验证五分钟失效，不沿用画质的 30 天缓存', () => {
+    expect(isQualityEntryFresh({ from: 'probe', playable: true, timestamp: now }, now + PLAYABILITY_TTL_MS + 1)).toBe(false);
+    expect(isQualityEntryFresh({ from: 'probe', height: 1080, timestamp: now }, now + PLAYABILITY_TTL_MS + 1)).toBe(true);
+  });
+  it('晚到的画质信息保留真实试播结论和已验证线路', () => {
+    const current: Record<string, QualityEntry> = {
+      good: { from: 'probe', height: 720, playable: true, route: 'proxy', playbackUrl: 'https://cdn.test/a.m3u8', timestamp: now },
+      bad: { from: 'probe', playable: false, error: '分片 404', timestamp: now },
+    };
+    const result = mergeQualityEntries(current, {
+      good: { from: 'probe', height: 1080, timestamp: now + 1 },
+      bad: { from: 'probe', height: 1080, timestamp: now + 1 },
+    }, now + 1);
+    expect(result).toEqual(current);
+  });
+});
 
 /** master playlist 样例：三档，其中一个只有 BANDWIDTH 没有 RESOLUTION */
 const MASTER = `#EXTM3U

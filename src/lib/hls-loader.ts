@@ -18,6 +18,9 @@ import { buildSegmentCacheKey, readCachedSegment, touchMeta } from './video-cach
  */
 interface LoaderOptions {
   blockAd?: boolean;
+  useCache?: boolean;
+  /** P2P 的分片 loader 可作为缓存未命中时的加载器。 */
+  baseLoader?: HlsLoaderCtor;
   /** 缓存命中探针（设置面板展示命中率用），可缺省 */
   onProbe?: (hit: boolean) => void;
 }
@@ -29,9 +32,9 @@ export function createHlsLoader(
   HlsCtor: typeof HlsType,
   options: LoaderOptions = {}
 ): HlsLoaderCtor {
-  const { blockAd = false, onProbe } = options;
+  const { blockAd = false, useCache = true, onProbe } = options;
 
-  return class CacheFirstHlsLoader extends (HlsCtor.DefaultConfig.loader as HlsLoaderCtor) {
+  return class CacheFirstHlsLoader extends (options.baseLoader ?? HlsCtor.DefaultConfig.loader as HlsLoaderCtor) {
     private destroyed = false;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -62,7 +65,7 @@ export function createHlsLoader(
         }
 
         // —— BYTERANGE 分片：整文件切片，无法独立缓存，直接回源 ——
-        if (context.rangeStart || context.rangeEnd) {
+        if (!useCache || context.rangeStart || context.rangeEnd) {
           load(context, config, callbacks);
           return;
         }

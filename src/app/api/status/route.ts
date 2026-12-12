@@ -5,6 +5,7 @@ import { getEnvLiveSources } from '@/lib/env-live-sources';
 import { getEnvSubscriptions } from '@/lib/env-subscriptions';
 import { getEnvRecommendSource } from '@/lib/env-recommend-source';
 import { getEnvImageMode } from '@/lib/env-image-mode';
+import { getEnvVideoCorsApi } from '@/lib/env-video-corsapi';
 
 export const runtime = 'nodejs';
 
@@ -12,6 +13,7 @@ export const runtime = 'nodejs';
 export async function GET(req: Request) {
   const passwordRequired = isPasswordConfigured();
   const verified = sessionFromCookieHeader(req.headers.get('cookie'));
+  const videoCorsApi = verified ? getEnvVideoCorsApi() : undefined;
   return NextResponse.json({
     passwordRequired,
     verified,
@@ -27,5 +29,8 @@ export async function GET(req: Request) {
     defaultRecommendSource: getEnvRecommendSource() ?? null,
     // 部署者通过 DEFAULT_IMAGE_MODE 指定的封面图加载方式默认值（未配置时为 null）
     defaultImageMode: getEnvImageMode() ?? null,
+    // Worker 密钥只在登录会话的 no-store 状态响应中下发。
+    defaultVideoCorsApiUrl: videoCorsApi?.url || undefined,
+    defaultVideoCorsApiKey: videoCorsApi?.key || undefined,
   }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

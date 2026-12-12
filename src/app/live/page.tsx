@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 import { copyToClipboard } from '@/lib/clipboard';
-import { Header } from '@/components/header';
+import { Header, requestOpenSettings } from '@/components/header';
+import { Icon } from '@/components/icon';
 // 播放器（artplayer + hls.js）按需加载：拆出独立 chunk，不占首屏 First Load JS
 import dynamic from 'next/dynamic';
 const LivePlayer = dynamic(() => import('@/components/live-player').then((m) => m.LivePlayer), {
@@ -69,9 +70,11 @@ function LiveContent() {
 
   // 聚合全部直播源的 M3U 解析结果（单源失败不影响整体）
   const playlistsQuery = useQuery({
-    queryKey: ['livePlaylists', sources.map((s) => s.url).join('|')],
+    queryKey: ['livePlaylists', sources.map((s) => `${s.url}:${s.fetchMode}`).join('|')],
     queryFn: async () => {
-      const results = await Promise.allSettled(sources.map((s) => api.livePlaylist(s.url)));
+      const results = await Promise.allSettled(
+        sources.map((s) => api.livePlaylist(s.url, false, undefined, s.fetchMode))
+      );
       return sources.map((source, i) => ({ source, result: results[i] }));
     },
     enabled: verified && sources.length > 0,
@@ -221,11 +224,11 @@ function LiveContent() {
   return (
     <div className="flex flex-1 flex-col">
       <Header showSearch />
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-4">
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-5">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-4 sm:gap-5">
           {/* 主栏：播放器 + 信息条 + 节目单 */}
           <div className="min-w-0">
-            <div className="aspect-video bg-black rounded-lg overflow-hidden">
+            <div className="aspect-video bg-black rounded-2xl overflow-hidden ring-1 ring-line/70 dark:ring-white/10 shadow-2xl">
               {currentUrl ? (
                 <LivePlayer
                   url={currentUrl}
@@ -235,25 +238,63 @@ function LiveContent() {
                   volumeBoost={volumeBoost}
                 />
               ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-black">
-                  <span className="live-dot" />
-                  <p className="text-white/60 text-sm">
-                    {sources.length === 0
-                      ? liveEnvSources.length + liveSubscriptions.length > 0
-                        ? '所有直播源均已停用，请在设置中勾选启用'
-                        : '请先在设置中添加直播源（M3U 订阅）'
-                      : playlistsQuery.isLoading
-                        ? '频道列表加载中...'
-                        : '从右侧选择一个频道开始观看'}
-                  </p>
+                <div
+                  className="relative w-full h-full flex flex-col items-center justify-center gap-3.5 px-6 text-center"
+                  style={{
+                    background:
+                      'radial-gradient(60% 60% at 50% 42%, rgba(56, 189, 248, 0.12) 0%, rgba(15, 20, 30, 0.92) 60%, rgb(6, 9, 14) 100%)',
+                  }}
+                >
+                  <div className="w-14 h-14 rounded-2xl bg-white/[0.06] ring-1 ring-white/15 flex items-center justify-center text-sky-400 shadow-lg">
+                    <Icon name="tv" className="w-7 h-7" />
+                  </div>
+                  <div className="space-y-1.5 max-w-md">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] ring-1 ring-white/10 px-3 py-0.5 text-[11px] font-medium text-white/75">
+                      <span className="live-dot" />
+                      <span>IPTV 直播影院</span>
+                    </div>
+                    <p className="text-white/85 text-sm sm:text-base font-medium">
+                      {sources.length === 0
+                        ? liveEnvSources.length + liveSubscriptions.length > 0
+                          ? '当前所有直播源均已停用'
+                          : '尚未配置直播源'
+                        : playlistsQuery.isLoading
+                          ? '正在加载频道列表...'
+                          : '从右侧频道列表选择一个频道开始观看'}
+                    </p>
+                    <p className="text-white/45 text-xs leading-relaxed">
+                      {sources.length === 0
+                        ? '支持 M3U / M3U8 订阅链接与 EPG 电子节目单，支持键盘 ↑ ↓ 快捷换台'
+                        : '可使用键盘 ↑ / ↓ 键快速换台，Backspace 返回上一个频道'}
+                    </p>
+                  </div>
+                  {sources.length === 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        onClick={() => requestOpenSettings('live')}
+                      >
+                        <Icon name="plus" className="w-3.5 h-3.5" />
+                        {liveEnvSources.length + liveSubscriptions.length > 0 ? '去启用直播源' : '添加直播源'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm bg-white/10 text-white/85 hover:bg-white/15 border border-white/15"
+                        onClick={() => requestOpenSettings('subs')}
+                      >
+                        导入数据源订阅
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             {/* 频道信息条 */}
             {currentChannel && (
-              <div className="bg-surface-raised border border-line rounded-lg p-3 mt-3 flex items-center gap-3">
-                <div className="w-10 h-10 shrink-0 rounded bg-chip flex items-center justify-center overflow-hidden">
+              <div className="bg-surface-raised/90 border border-line/80 rounded-2xl p-3.5 mt-3.5 flex items-center gap-3.5 shadow-soft-card dark:shadow-none">
+                <div className="w-11 h-11 shrink-0 rounded-xl bg-chip ring-1 ring-line/70 flex items-center justify-center overflow-hidden">
                   {logo && !logoFailed ? (
                     <SmartImage
                       url={logo}
@@ -264,32 +305,34 @@ function LiveContent() {
                       onExhausted={() => setLogoFailed(true)}
                     />
                   ) : (
-                    <span className="text-xs text-faint">{currentChannel.name.slice(0, 1)}</span>
+                    <span className="text-xs font-semibold text-faint">{currentChannel.name.slice(0, 1)}</span>
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="live-dot shrink-0" />
-                    <h1 className="text-sm font-semibold text-content truncate">{currentChannel.name}</h1>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/25 px-2 py-0.5 text-[10px] font-semibold text-rose-500 dark:text-rose-400 shrink-0">
+                      <span className="live-dot !w-1.5 !h-1.5" />
+                      LIVE
+                    </span>
+                    <h1 className="text-sm sm:text-base font-semibold text-content truncate">{currentChannel.name}</h1>
                     {currentChannel.group && (
-                      <span className="tag bg-chip text-faint shrink-0 hidden sm:inline-flex">
+                      <span className="tag bg-chip border border-line/60 text-faint shrink-0 hidden sm:inline-flex">
                         {currentChannel.group}
                       </span>
                     )}
                   </div>
-                  {/* 手机上不展示完整流地址：占宽且无信息价值，横屏/桌面再显示 */}
-                  <p className="text-xs text-faint truncate mt-0.5 hidden sm:block">{currentChannel.url}</p>
+                  <p className="text-xs text-faint truncate mt-0.5 hidden sm:block font-mono">{currentChannel.url}</p>
                   {currentChannel.group && (
                     <p className="text-xs text-faint truncate mt-0.5 sm:hidden">{currentChannel.group}</p>
                   )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 rounded-full bg-chip/70 border border-line/70 p-0.5 shrink-0">
                   <button
                     className={cn(
-                      'rounded-md p-2 transition-colors',
+                      'rounded-full p-2 transition-colors',
                       lastChannelRef.current
                         ? 'text-muted hover:text-accent hover:bg-hover'
-                        : 'text-faint/40 cursor-default'
+                        : 'text-faint/35 cursor-default'
                     )}
                     aria-label="上一个频道"
                     title={lastChannelRef.current ? `上一个频道：${lastChannelRef.current.name}（Backspace）` : '暂无上一个频道'}
@@ -305,7 +348,7 @@ function LiveContent() {
                     </svg>
                   </button>
                   <button
-                    className="rounded-md p-2 text-muted hover:text-accent hover:bg-hover transition-colors"
+                    className="rounded-full p-2 text-muted hover:text-accent hover:bg-hover transition-colors"
                     aria-label="上一台"
                     title="上一台（↑）"
                     onClick={goPrevChannel}
@@ -320,7 +363,7 @@ function LiveContent() {
                     </svg>
                   </button>
                   <button
-                    className="rounded-md p-2 text-muted hover:text-accent hover:bg-hover transition-colors"
+                    className="rounded-full p-2 text-muted hover:text-accent hover:bg-hover transition-colors"
                     aria-label="下一台"
                     title="下一台（↓）"
                     onClick={goNextChannel}
@@ -336,7 +379,7 @@ function LiveContent() {
                   </button>
                   <button
                     className={cn(
-                      'rounded-md p-2 transition-colors',
+                      'rounded-full p-2 transition-colors',
                       isFavorite ? 'text-warning' : 'text-muted hover:text-warning hover:bg-hover'
                     )}
                     aria-label={isFavorite ? '取消收藏' : '收藏'}
@@ -358,7 +401,7 @@ function LiveContent() {
                     </svg>
                   </button>
                   <button
-                    className="rounded-md p-2 text-muted hover:text-accent hover:bg-hover transition-colors"
+                    className="rounded-full p-2 text-muted hover:text-accent hover:bg-hover transition-colors"
                     aria-label="复制播放地址"
                     title="复制播放地址"
                     onClick={async () => {
@@ -370,7 +413,7 @@ function LiveContent() {
                     }}
                   >
                     {copied ? (
-                      <span className="text-[10px] text-success">已复制</span>
+                      <span className="text-[10px] font-medium text-success px-1">已复制</span>
                     ) : (
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path
@@ -388,8 +431,8 @@ function LiveContent() {
 
             {/* 节目单 */}
             {currentChannel && (
-              <section className="bg-surface-raised border border-line rounded-lg p-3 mt-3">
-                <h2 className="text-sm font-semibold text-content mb-2.5">节目单</h2>
+              <section className="bg-surface-raised/90 border border-line/80 rounded-2xl p-4 mt-3.5 shadow-soft-card dark:shadow-none">
+                <h2 className="text-sm font-semibold text-content mb-3">电子节目单</h2>
                 <LiveEpgPanel epgUrl={currentChannel.epg} tvgId={currentChannel.tvgId} />
               </section>
             )}
@@ -398,7 +441,7 @@ function LiveContent() {
           {/* 移动端抽屉遮罩 */}
           {listOpen && (
             <div
-              className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+              className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden"
               aria-hidden="true"
               onClick={() => setListOpen(false)}
             />
@@ -407,23 +450,21 @@ function LiveContent() {
           {/* 侧栏：桌面常驻 sticky；移动端底部抽屉 */}
           <aside
             className={cn(
-              'bg-surface-raised border border-line flex-col overflow-hidden',
-              'fixed inset-x-0 bottom-0 z-40 h-[75vh] rounded-t-2xl shadow-2xl',
+              'bg-surface-raised/90 border border-line/80 flex-col overflow-hidden shadow-soft-card dark:shadow-cinema-card',
+              'fixed inset-x-0 bottom-0 z-40 h-[76vh] rounded-t-2xl shadow-2xl',
               listOpen ? 'flex' : 'hidden',
-              'lg:sticky lg:top-20 lg:flex lg:h-[calc(100vh-6.5rem)] lg:rounded-xl lg:shadow-none'
+              'lg:sticky lg:top-[4.75rem] lg:flex lg:h-[calc(100vh-6.25rem)] lg:rounded-2xl'
             )}
           >
             {/* 抽屉把手栏（仅移动端） */}
-            <div className="flex items-center justify-between px-3 pt-3 pb-1 shrink-0 lg:hidden">
+            <div className="flex items-center justify-between px-4 pt-3.5 pb-1.5 shrink-0 lg:hidden">
               <span className="text-sm font-semibold text-content">频道列表</span>
               <button
-                className="rounded-md p-1.5 text-muted hover:text-content hover:bg-hover transition-colors"
+                className="rounded-full p-1.5 text-muted hover:text-content hover:bg-hover transition-colors"
                 aria-label="关闭频道列表"
                 onClick={() => setListOpen(false)}
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
+                <Icon name="close" className="w-4 h-4" />
               </button>
             </div>
             <div className="flex-1 min-h-0 flex flex-col">
@@ -441,7 +482,7 @@ function LiveContent() {
                 />
               )}
               {(failedCount > 0 || sources.length === 0) && (
-                <p className="text-[10px] text-faint px-3 py-1.5 border-t border-line shrink-0">
+                <p className="text-[11px] text-faint px-3.5 py-2 border-t border-line/70 bg-surface/50 shrink-0">
                   {sources.length === 0
                     ? liveEnvSources.length + liveSubscriptions.length > 0
                       ? '所有直播源均已停用，请在设置中勾选启用'
@@ -456,18 +497,11 @@ function LiveContent() {
         {/* 移动端呼出频道列表的悬浮按钮 */}
         {!listOpen && channels.length > 0 && (
           <button
-            className="fixed bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-full bg-accent px-4 py-2.5 text-sm text-on-accent shadow-lg lg:hidden"
+            className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent shadow-xl lg:hidden"
             onClick={() => setListOpen(true)}
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 6h16M4 12h16M4 18h16"
-              />
-            </svg>
-            频道
+            <Icon name="tv" className="w-4 h-4" />
+            频道列表
           </button>
         )}
       </main>

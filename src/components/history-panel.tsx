@@ -188,10 +188,9 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
       <Link
         href={href}
         onClick={() => {
-          // 点击即同步一次时间戳，置顶最近观看
           upsertHistory({ ...item, timestamp: Date.now() }).catch(() => {});
         }}
-        className="block bg-card hover:bg-hover rounded-lg p-3 pr-10 transition-colors"
+        className="block bg-card border border-line/70 hover:border-accent/45 hover:bg-hover/60 rounded-xl p-3 pr-10 transition-all"
       >
         <div className="flex items-center gap-3">
           {item.pic && !imgFailed ? (
@@ -200,26 +199,26 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
               mode={imageProxyMode}
               customProxy={customImageProxy}
               alt=""
-              className="w-10 h-14 object-cover rounded bg-chip"
+              className="w-11 aspect-[2/3] object-cover rounded-lg bg-chip ring-1 ring-line/60 shrink-0"
               onExhausted={() => setImgFailed(true)}
             />
           ) : (
-            <div className="w-10 h-14 rounded bg-chip flex items-center justify-center shrink-0">
-              <svg className="w-4 h-4 text-faint" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 4v16m10-16v16M7 8h10M7 12h10" />
-              </svg>
+            <div className="w-11 aspect-[2/3] rounded-lg bg-chip ring-1 ring-line/60 flex items-center justify-center shrink-0">
+              <Icon name="film" className="w-4 h-4 text-faint" />
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium text-content truncate">{item.title}</div>
-            <div className="text-xs text-faint mt-0.5 flex items-center gap-1.5 flex-wrap">
+            <div className="text-sm font-medium text-content group-hover:text-accent transition-colors truncate">
+              {item.title}
+            </div>
+            <div className="text-xs text-faint mt-1 flex items-center gap-1.5 flex-wrap tabular-nums">
               {item.totalEpisodes > 0 && <span>第 {item.episodeIndex + 1}/{item.totalEpisodes} 集</span>}
               {hasPercent && <span>· {formatTime(item.playbackPosition)}</span>}
               <span>· {formatRelativeTime(item.timestamp)}</span>
             </div>
             {hasPercent && (
-              <div className="mt-1.5 h-1 bg-hover rounded-full overflow-hidden">
-                <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
+              <div className="mt-2 h-1 bg-chip rounded-full overflow-hidden">
+                <div className="h-full bg-accent rounded-full" style={{ width: `${percent}%` }} />
               </div>
             )}
           </div>
@@ -227,16 +226,14 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
       </Link>
       <button
         className={cn(
-          'absolute right-2 top-2 p-2 rounded-full text-faint hover:text-danger',
-          'opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity'
+          'absolute right-2 top-2 p-2 rounded-full text-faint hover:text-danger hover:bg-chip',
+          'opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all'
         )}
         aria-label="删除记录"
         title="删除记录（可在提示中撤销）"
         onClick={remove}
       >
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-        </svg>
+        <Icon name="close" className="w-3.5 h-3.5" />
       </button>
     </li>
   );

@@ -22,7 +22,7 @@ import {
 import { loadCacheSettings, saveCacheSettings, getCacheSummary, clearVideoCache, type CacheSummary } from '@/lib/video-cache';
 import { EmptyState, Spinner } from './states';
 import { useSourceProbe } from './use-source-probe';
-import { allLiveSources, isSourceDisabled, keyBelongsToSubscription, resolveSource, subKeyPrefix, useAppStore } from '@/lib/store';
+import { allLiveSources, keyBelongsToSubscription, resolveSource, subKeyPrefix, useAppStore } from '@/lib/store';
 import type { SourceConfig } from '@/lib/types';
 import { useToast } from './toast';
 import { formatRelativeTime, hostnameOf, validateSourceUrl, cn } from '@/lib/utils';
@@ -39,6 +39,13 @@ import {
   type DoubanCategory,
 } from '@/lib/douban-categories';
 import { describeParseStats } from '@/lib/tvbox-parser';
+import type { PlaybackBufferMode } from '@/lib/playback-buffer';
+
+const PLAYBACK_BUFFER_MODES: { id: PlaybackBufferMode; title: string; description: string }[] = [
+  { id: 'standard', title: '标准', description: '30 秒缓冲 · 适合稳定网络、快速起播' },
+  { id: 'enhanced', title: '增强', description: '45 秒缓冲 · 适合偶尔波动的网络' },
+  { id: 'max', title: '强力', description: '90 秒缓冲 · 起播稍慢，占用更多内存' },
+];
 
 /**
  * 设置抽屉：顶部两级导航。
@@ -49,6 +56,19 @@ import { describeParseStats } from '@/lib/tvbox-parser';
 
 type PrimaryTab = 'sources' | 'prefs' | 'data';
 type SecondaryTab = 'vod' | 'live' | 'subs' | 'danmaku' | 'playback' | 'image' | 'home' | 'douban-proxy' | 'io';
+export type SettingsTargetTab = SecondaryTab;
+
+const PRIMARY_OF: Record<SecondaryTab, PrimaryTab> = {
+  vod: 'sources',
+  live: 'sources',
+  subs: 'sources',
+  danmaku: 'sources',
+  playback: 'prefs',
+  image: 'prefs',
+  home: 'prefs',
+  'douban-proxy': 'prefs',
+  io: 'data',
+};
 
 const PRIMARY_TABS: { id: PrimaryTab; label: string; icon: IconName }[] = [
   { id: 'sources', label: '源管理', icon: 'link' },
@@ -74,13 +94,29 @@ const SECONDARY_TABS: Record<PrimaryTab, { id: SecondaryTab; label: string }[]> 
 
 const TAB_STORAGE_KEY = 'libretv-settings-tab';
 
-export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SourceManagerDrawer({
+  open,
+  onClose,
+  targetTab,
+}: {
+  open: boolean;
+  onClose: () => void;
+  targetTab?: { tab: SettingsTargetTab; seq: number };
+}) {
   const [primary, setPrimary] = useState<PrimaryTab>('sources');
   const [secondary, setSecondary] = useState<Record<PrimaryTab, SecondaryTab>>({
     sources: 'vod',
     prefs: 'playback',
     data: 'io',
   });
+
+  // 外部引导跳转（如首页/直播页空态「去添加源」按钮）
+  useEffect(() => {
+    if (!targetTab) return;
+    const p = PRIMARY_OF[targetTab.tab];
+    setPrimary(p);
+    setSecondary((prev) => ({ ...prev, [p]: targetTab.tab }));
+  }, [targetTab]);
 
   // 挂载后读取上次位置（不在渲染期读 localStorage，避免 SSR/hydration 不一致）
   useEffect(() => {
@@ -177,7 +213,10 @@ function TabRow<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={cn('flex w-full gap-1', variant === 'primary' && 'p-0.5 bg-chip rounded-lg')}
+      className={cn(
+        'flex w-full gap-1',
+        variant === 'primary' && 'p-1 bg-chip/85 border border-line/60 rounded-xl'
+      )}
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight') {
           e.preventDefault();
@@ -196,16 +235,19 @@ function TabRow<T extends string>({
             role="tab"
             aria-selected={active}
             className={cn(
-              // 两级导航都等宽撑满一行（原先二级按内容宽度、超宽才横滚，与一级不一致）
-              'flex-1 min-w-0 inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md transition-colors',
+              'flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-150',
               variant === 'primary'
                 ? cn(
-                    'px-2 py-1.5 text-xs',
-                    active ? 'bg-surface-raised text-accent font-medium shadow-sm' : 'text-muted hover:text-content'
+                    'px-2.5 py-1.5 text-xs rounded-lg',
+                    active
+                      ? 'bg-surface-raised text-accent font-semibold shadow-sm ring-1 ring-line/70'
+                      : 'text-muted hover:text-content'
                   )
                 : cn(
-                    'px-1 sm:px-2.5 py-1 text-xs',
-                    active ? 'bg-accent/10 text-accent font-medium' : 'text-muted hover:text-content hover:bg-hover'
+                    'px-1.5 sm:px-2.5 py-1.5 text-xs rounded-lg border',
+                    active
+                      ? 'bg-accent/15 border-accent/35 text-accent font-medium'
+                      : 'border-transparent text-muted hover:text-content hover:bg-hover/70'
                   )
             )}
             onClick={() => onChange(t.id)}
@@ -248,9 +290,9 @@ function VodSourcesPanel() {
     const q = query.trim().toLowerCase();
     return all.filter((s) => {
       const fromSub = s.key.startsWith('sub_');
-      // 已启用 = 勾选中且当前未被自动停用（即真正在参与搜索的源）
-      if (filter === 'enabled' && !(store.selectedKeys.includes(s.key) && !isSourceDisabled(store, s.key))) return false;
-      if (filter === 'disabled' && !isSourceDisabled(store, s.key)) return false;
+      // 状态筛选只反映用户勾选状态；搜索失败不会改变源是否启用。
+      if (filter === 'enabled' && !store.selectedKeys.includes(s.key)) return false;
+      if (filter === 'disabled' && store.selectedKeys.includes(s.key)) return false;
       if (filter === 'sub' && !fromSub) return false;
       // 手动添加 = 既非订阅导入、也非部署者预置
       if (filter === 'manual' && (fromSub || envKeys.has(s.key))) return false;
@@ -282,14 +324,6 @@ function VodSourcesPanel() {
     const result = await probe(filtered.map((s) => ({ key: s.key, url: s.url })));
     if (!result) return; // 被取消则无汇总
     toast(`测活完成：${result.ok}/${result.total} 个可用`, result.ok === result.total ? 'success' : 'info');
-  };
-
-  /** 一键恢复被自动停用的源（仅「已停用」筛选下提供） */
-  const restoreAll = () => {
-    const keys = filtered.filter((s) => isSourceDisabled(store, s.key)).map((s) => s.key);
-    if (keys.length === 0) return;
-    keys.forEach((k) => useAppStore.getState().clearSourceHealth(k));
-    toast(`已恢复 ${keys.length} 个源`, 'success');
   };
 
   const empty = store.envSources.length === 0 && store.customAPIs.length === 0;
@@ -358,12 +392,6 @@ function VodSourcesPanel() {
               >
                 {isProbing ? '取消测活' : '批量测活'}
               </button>
-              {/* 查看「已停用」时提供一键恢复，省去逐个点击 */}
-              {filter === 'disabled' && (
-                <button className="btn-ghost btn-sm" onClick={restoreAll} disabled={filtered.length === 0}>
-                  全部恢复
-                </button>
-              )}
             </div>
             {progress && (
               <div className="flex items-center gap-2 text-[11px] text-muted">
@@ -574,11 +602,50 @@ function PlaybackPanel() {
   const store = useAppStore();
   const { toast } = useToast();
   const [clearMarksOpen, setClearMarksOpen] = useState(false);
+  const [corsApiTestState, setCorsApiTestState] = useState<'idle' | 'testing' | 'ok' | 'error'>('idle');
+  const [corsApiTestMessage, setCorsApiTestMessage] = useState('');
   const markCount = Object.keys(store.skipMarks).length;
+  const testCorsApi = async () => {
+    setCorsApiTestState('testing');
+    setCorsApiTestMessage('');
+    try {
+      const result = await api.testVideoCorsApi(store.videoCorsApiUrl, store.videoCorsApiKey);
+      setCorsApiTestState('ok');
+      setCorsApiTestMessage(`通过：Worker、CORS 与密钥验证正常（${result.ms} ms）`);
+    } catch (error) {
+      setCorsApiTestState('error');
+      setCorsApiTestMessage(error instanceof Error ? error.message : '测试失败');
+    }
+  };
   return (
     <section>
       <SectionTitle title="播放与过滤" />
       <div className="space-y-3">
+        <div className="space-y-2">
+          <div>
+            <div className="text-sm text-content">播放缓冲优化</div>
+            <p className="text-xs text-faint mt-0.5">按当前网络选择缓冲档位；默认强力模式。移动设备会使用较低上限以控制内存占用，切换后对下次载入的视频生效。</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="播放缓冲模式">
+            {PLAYBACK_BUFFER_MODES.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                className={cn(
+                  'rounded-xl border px-3 py-2 text-left transition-colors',
+                  store.playbackBufferMode === mode.id
+                    ? 'border-accent bg-accent/10 text-content'
+                    : 'border-line bg-chip/50 text-muted hover:text-content hover:bg-hover'
+                )}
+                aria-pressed={store.playbackBufferMode === mode.id}
+                onClick={() => store.updateSettings({ playbackBufferMode: mode.id })}
+              >
+                <span className="block text-sm font-medium">{mode.title}{mode.id === 'max' ? ' · 默认' : ''}</span>
+                <span className="block mt-0.5 text-[11px] leading-relaxed text-faint">{mode.description}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <ToggleRow
           label="广告切片过滤"
           description="剔除播放列表中的广告分片段落（按分片 URL 特征、片头插入与长片间超短中插识别，不动 DISCONTINUITY 时间轴）"
@@ -597,6 +664,80 @@ function PlaybackPanel() {
           checked={store.autoSkipSegments}
           onChange={(v) => store.updateSettings({ autoSkipSegments: v })}
         />
+        <ToggleRow
+          label="优先最高画质"
+          description="提高多码率 HLS 源的起播带宽估值并优先锁定最高清晰度档位，避免小窗或起播初期被自动降档"
+          checked={store.preferHighestQuality}
+          onChange={(v) => store.updateSettings({ preferHighestQuality: v })}
+        />
+        <ToggleRow
+          label="P2P 分片加速"
+          description="与观看同一视频的用户共享分片，会使用部分上传带宽。首屏仍立即从原线路加载；没有可用节点时继续使用 HTTP，不要求视频绕行香港服务器。切换后在下一次加载视频时生效。"
+          checked={store.p2pEnabled}
+          onChange={(v) => store.updateSettings({ p2pEnabled: v })}
+        />
+        <ToggleRow
+          label="直播失败时使用本站代理"
+          description="默认关闭：直播清单和视频分片由观看者浏览器直接请求源站，不占用 Vercel 流量。开启后仅在浏览器直连失败时回退到本站代理，会消耗 Vercel 流量；源站未开放跨域时可尝试开启。"
+          checked={store.liveProxyFallback}
+          onChange={(v) => store.updateSettings({ liveProxyFallback: v })}
+        />
+        <div className="space-y-1.5 pt-3 mt-3 border-t border-line">
+          <label htmlFor="video-corsapi-url" className="block text-sm text-content">点播 CORSAPI Worker 地址</label>
+          <input
+            id="video-corsapi-url"
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            placeholder="https://your-worker.workers.dev"
+            value={store.videoCorsApiUrl}
+            onChange={(event) => {
+              setCorsApiTestState('idle');
+              setCorsApiTestMessage('');
+              store.updateSettings({ videoCorsApiUrl: event.target.value, videoCorsApiTouched: true });
+            }}
+            className="w-full rounded-lg border border-line bg-chip px-3 py-2 text-sm text-content placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-accent/40"
+          />
+          <p className="text-xs leading-relaxed text-faint">
+            可填写 Worker 根地址，也可通过 VIDEO_CORSAPI_URL 和 VIDEO_CORSAPI_TOKEN 环境变量预设（需登录后加载）。点播直连失败后才会尝试该线路，仍失败则回退本站代理；留空不启用，也不影响直播。
+          </p>
+          <label htmlFor="video-corsapi-key" className="mt-2 block text-sm text-content">Worker 密钥</label>
+          <input
+            id="video-corsapi-key"
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            placeholder="与 Cloudflare CORSAPI_KEY Secret 相同"
+            value={store.videoCorsApiKey}
+            onChange={(event) => {
+              setCorsApiTestState('idle');
+              setCorsApiTestMessage('');
+              store.updateSettings({ videoCorsApiKey: event.target.value, videoCorsApiTouched: true });
+            }}
+            className="w-full rounded-lg border border-line bg-chip px-3 py-2 text-sm text-content placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-accent/40"
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => void testCorsApi()}
+              disabled={corsApiTestState === 'testing'}
+            >
+              {corsApiTestState === 'testing' ? '测试中…' : '测试 Worker'}
+            </button>
+            {corsApiTestMessage && (
+              <span
+                role="status"
+                className={cn('text-xs', corsApiTestState === 'ok' ? 'text-success' : 'text-danger')}
+              >
+                {corsApiTestMessage}
+              </span>
+            )}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-faint">
+            密钥保存在此浏览器；HLS 请求使用 Authorization，原生 MP4/HLS 会在 URL 中携带密钥。可使用此站点的登录用户仍能从浏览器请求中看到它，配置导出不会包含密钥。
+          </p>
+        </div>
         <ToggleRow
           label="音量增强"
           description="音量拉到 100% 仍偏小时用：经 Web Audio 增益链把输出再放大约 1.8 倍并软限幅防破音。增益与音量滑块相乘，会让所有档位的响度整体抬高，故默认关闭。跨域直连且未开启 CORS 的直播流受浏览器限制不生效（走代理或 hls.js 的源正常）"
@@ -666,20 +807,20 @@ function VideoCachePanel() {
     <div className="space-y-3 pt-3 mt-3 border-t border-line">
       <ToggleRow
         label="片段本地缓存"
-        description="暂停或观看时把后续分片缓存到浏览器本地，二次播放与断网卡顿时直接命中（存储于本机，不计入配置导出）"
+        description="暂停或观看时把后续分片缓存到浏览器本地；单集与全局上限均为 1 GB，缓存存于本机，不计入配置导出"
         checked={enabled}
         onChange={(v) => {
           const next = saveCacheSettings({ enabled: v });
           setEnabled(next.enabled);
         }}
       />
-      <div className="flex items-center justify-between text-xs text-faint">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-line/60 bg-chip/50 px-3.5 py-2 text-xs text-faint tabular-nums">
         <span>
-          已缓存 {summary.segments} 个分片 · {formatBytes(summary.bytes)} · {summary.episodes} 集
+          已缓存 {summary.segments} 个分片 · {formatBytes(summary.bytes)} / 1 GB · {summary.episodes} 集
         </span>
         <button
           type="button"
-          className="px-2 py-1 rounded bg-chip text-content hover:bg-hover transition-colors disabled:opacity-50"
+          className="btn-ghost btn-sm shrink-0"
           disabled={clearing || summary.segments === 0}
           onClick={async () => {
             setClearing(true);
@@ -987,14 +1128,13 @@ function SourceSubscriptions() {
   } | null>(null);
 
   /**
-   * 发布当前「已勾选启用」的源：只把真正在参与搜索的源发出去
-   * （未勾选的、以及被自动停用的都排除）。注意这与「导出数据源」的全量语义不同。
+   * 发布当前「已勾选启用」的源；这与「导出数据源」的全量语义不同。
    */
   const publish = async () => {
     const seen = new Set<string>();
     const sources = store.selectedKeys
       .map((key) => resolveSource(store, key))
-      .filter((s): s is SourceConfig => !!s && validateSourceUrl(s.url) && !isSourceDisabled(store, s.key))
+      .filter((s): s is SourceConfig => !!s && validateSourceUrl(s.url))
       .filter((s) => {
         const key = s.url.replace(/\/+$/, '');
         if (seen.has(key)) return false;

@@ -101,8 +101,7 @@ export function AggregatedCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group.key]);
 
-  // 单源卡片没有「展开」这一步：进入视口 500ms 后交给全局队列（并发 2），
-  // 首屏能先亮，又不会把一屏十几张卡同时打向源站
+  // 只读取画质；真实试播放在播放页，不阻塞来源选择。
   const { ref: inViewRef, inView } = useInView<HTMLDivElement>(!multi);
   useEffect(() => {
     if (!multi && inView) probeQueued(group.items);
@@ -146,7 +145,12 @@ export function AggregatedCard({
   return (
     <div
       ref={inViewRef}
-      className={cn('card', !multi && 'hover:scale-[1.02] hover:shadow-md', multi && expanded && 'ring-1 ring-accent/40')}
+      className={cn(
+        'card group/card',
+        !multi && 'hover:-translate-y-0.5 hover:border-accent/45 hover:shadow-lg dark:hover:shadow-cinema-card',
+        multi && 'hover:border-accent/40',
+        multi && expanded && 'border-accent/60 ring-1 ring-accent/30 shadow-lg dark:shadow-cinema-card'
+      )}
     >
       {/* 不用 h-full：展开面板需要撑高卡片，等高裁切会让面板不可见 */}
       <div
@@ -163,44 +167,44 @@ export function AggregatedCard({
         }}
       >
         {showImg ? (
-          <div className="relative flex-shrink-0 w-[105px] sm:w-[120px] aspect-[2/3] bg-chip">
+          <div className="relative flex-shrink-0 w-[104px] sm:w-[116px] aspect-[2/3] bg-chip overflow-hidden">
             <SmartImage
               url={group.pic}
               mode={imageProxyMode}
               customProxy={customImageProxy}
               alt={group.name}
-              className="absolute inset-0 h-full w-full object-cover"
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 ease-out group-hover/card:scale-105"
               onExhausted={() => setImgFailed(true)}
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/30 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/15" />
             {multi && (
-              <span className="absolute top-1.5 left-1.5 tag bg-black/70 text-accent font-medium">
-                {group.items.length} 源
+              <span className="absolute top-2 left-2 tag backdrop-blur-md bg-black/65 ring-1 ring-white/15 text-accent font-semibold">
+                {group.items.length} 来源
               </span>
             )}
           </div>
         ) : (
-          <div className="relative flex-shrink-0 w-[105px] sm:w-[120px] aspect-[2/3] bg-chip flex items-center justify-center">
-            <svg className="w-8 h-8 text-faint" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="relative flex-shrink-0 w-[104px] sm:w-[116px] aspect-[2/3] bg-chip flex items-center justify-center">
+            <svg className="w-8 h-8 text-faint/60" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 4v16m10-16v16M3 6a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm8 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6z" />
             </svg>
             {multi && (
-              <span className="absolute top-1.5 left-1.5 tag bg-black/70 text-accent font-medium">
-                {group.items.length} 源
+              <span className="absolute top-2 left-2 tag backdrop-blur-md bg-black/65 ring-1 ring-white/15 text-accent font-semibold">
+                {group.items.length} 来源
               </span>
             )}
           </div>
         )}
 
-        <div className="p-2.5 flex flex-col flex-grow min-w-0">
+        <div className="p-3 flex flex-col flex-grow min-w-0">
           <div className="flex-grow">
-            <h3 className="font-semibold text-sm text-content mb-1.5 line-clamp-2" title={group.name}>
+            <h3 className="font-semibold text-sm text-content group-hover/card:text-accent transition-colors mb-1.5 line-clamp-2 leading-snug" title={group.name}>
               {group.name}
             </h3>
             <div className="flex flex-wrap gap-1 mb-1.5">
               {group.typeName && <span className="tag bg-accent/15 text-accent">{group.typeName}</span>}
-              {group.year && <span className="tag bg-purple-500/15 text-purple-600 dark:text-purple-300">{group.year}</span>}
-              {adult && <span className="tag bg-pink-500/15 text-pink-600 dark:text-pink-400">(18+)</span>}
+              {group.year && <span className="tag bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 tabular-nums">{group.year}</span>}
+              {adult && <span className="tag bg-rose-500/15 text-rose-600 dark:text-rose-400">18+</span>}
               {/* 单源卡片没有展开列表，画质只能在这里露出；失败态可点重试 */}
               {singleKey && (
                 <QualityBadge
@@ -210,18 +214,17 @@ export function AggregatedCard({
                 />
               )}
             </div>
-            <p className="text-xs text-muted line-clamp-2 mb-2">{group.remarks || '暂无介绍'}</p>
+            <p className="text-xs text-muted line-clamp-2 mb-2 leading-relaxed">{group.remarks || '暂无介绍'}</p>
           </div>
-          <div className="flex items-center justify-between gap-1.5 mt-auto pt-1.5 border-t border-line">
-            <span className="tag bg-chip text-muted truncate max-w-[80%]">
+          <div className="flex items-center justify-between gap-1.5 mt-auto pt-2 border-t border-line/60">
+            <span className="tag bg-chip text-muted truncate max-w-[78%]">
               {multi ? `${group.items.length} 个来源` : group.items[0].sourceName}
             </span>
             {multi && (
               <span className="flex items-center gap-1 shrink-0">
-                {/* 收起态先给结论：最高画质比「N 个来源」更影响要不要点开 */}
                 {progress.best && (
                   <span
-                    className="tag bg-accent/15 text-accent font-medium"
+                    className="tag bg-accent/15 text-accent font-semibold tabular-nums"
                     title={
                       progress.known < progress.total
                         ? `已探到 / 实测的最高画质（${progress.known}/${progress.total} 个来源已有结论）`
@@ -232,7 +235,7 @@ export function AggregatedCard({
                   </span>
                 )}
                 <svg
-                  className={cn('w-4 h-4 text-faint transition-transform', expanded && 'rotate-180')}
+                  className={cn('w-4 h-4 text-faint transition-transform duration-200', expanded && 'rotate-180 text-accent')}
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
@@ -247,30 +250,23 @@ export function AggregatedCard({
       </div>
 
       {multi && expanded && (
-        <div className="border-t border-line p-2.5 animate-fade-in">
-          <div className="flex items-baseline justify-between gap-2 mb-1.5">
-            <p className="text-[10px] text-faint">
+        <div className="border-t border-line/70 bg-surface/50 p-3 animate-fade-in">
+          <div className="flex items-baseline justify-between gap-2 mb-2">
+            <p className="text-[11px] font-medium text-faint">
               选择来源
               {sharedRemarks ? ` · 均 ${sharedRemarks}` : ''}
             </p>
             {progress.total > 0 &&
               (progress.done < progress.total ? (
-                <p className="text-[10px] text-faint tabular-nums">
-                  探测中 {progress.done}/{progress.total}
+                <p className="text-[11px] text-faint tabular-nums">
+                  画质探测 {progress.done}/{progress.total}
                 </p>
               ) : (
-                // 探完后「3/3」已经没有信息量，换成用户真正要的结论
-                <p className="text-[10px] text-accent tabular-nums">
-                  {progress.best ? `最高 ${progress.best}` : '未能探到画质'}
-                  {progress.failed > 0 ? ` · ${progress.failed} 源未探到` : ''}
+                <p className="text-[11px] text-accent font-medium tabular-nums">
+                  {progress.best ? `最高 ${progress.best}` : '画质未知'}
                 </p>
               ))}
           </div>
-          {/*
-            单列全宽行：两列在卡片实际宽度（约 330px）下每列只剩 148px，
-            源名必截断，且源数为奇数时必然留半行空。一行内「源名 / 画质 / 集数 / 播放」
-            四段排开，信息密度更高也更容易纵向扫读。
-          */}
           <div className="flex flex-col gap-1.5">
             {sortedItems.map((item) => {
               const itemKey = qualityKey(item.sourceKey, item.vodId);
@@ -282,19 +278,18 @@ export function AggregatedCard({
                   role="button"
                   tabIndex={0}
                   className={cn(
-                    'group flex w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2',
+                    'group flex w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2',
                     'text-xs transition-all cursor-pointer',
-                    'bg-chip hover:border-accent hover:bg-accent/10',
+                    'bg-chip/80 hover:border-accent hover:bg-accent/10',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
-                    isBest ? 'border-accent/50' : 'border-line',
-                    item.isAdult && 'border-pink-500/30'
+                    isBest ? 'border-accent/55 bg-accent/5' : 'border-line/70',
+                    item.isAdult && 'border-rose-500/30'
                   )}
                   onClick={(e) => {
                     e.stopPropagation();
                     onOpen(item);
                   }}
                   onKeyDown={(e) => {
-                    // 不拦冒泡会连带触发整卡的 activate（外层 div 也在监听 Enter/Space）
                     if (e.key !== 'Enter' && e.key !== ' ') return;
                     e.preventDefault();
                     e.stopPropagation();
@@ -307,10 +302,8 @@ export function AggregatedCard({
                     entry={qualities[itemKey]}
                     loading={probing[itemKey]}
                     onRetry={() => retry([item])}
-                    // 定宽 + 等宽数字：三行的 360P / 540P / 1080P 左缘对齐，不随字符数抖动
                     className="min-w-[3.25rem] justify-center tabular-nums"
                   />
-                  {/* 集数一致时已提到表头，逐行不再重复 */}
                   {!sharedRemarks && label && (
                     <span className="text-faint shrink-0 tabular-nums">{label}</span>
                   )}
@@ -325,6 +318,9 @@ export function AggregatedCard({
                 </div>
               );
             })}
+            {progress.done >= group.items.length && (
+              <button type="button" className="btn-ghost btn-sm self-end" onClick={() => retry(group.items)}>重新检测</button>
+            )}
           </div>
         </div>
       )}
@@ -394,7 +390,7 @@ export function VideoCard({ item, onClick }: { item: SearchResultItem; onClick: 
   );
 }
 
-/** 推荐卡片：豆瓣海报单独选线，Bangumi 和百度沿用通用封面设置。 */
+/** 推荐卡片：影院风格海报错落展示，悬停上浮、柔光渐显与播放提示 */
 export function DoubanCard({ item, doubanPoster = false, onClick }: { item: { title: string; cover: string; rating?: string }; doubanPoster?: boolean; onClick: () => void }) {
   const imageProxyMode = useAppStore((s) => s.imageProxyMode);
   const customImageProxy = useAppStore((s) => s.customImageProxy);
@@ -403,33 +399,56 @@ export function DoubanCard({ item, doubanPoster = false, onClick }: { item: { ti
 
   return (
     <div
-      className="card cursor-pointer hover:scale-[1.03] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+      className="group cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 focus-visible:ring-offset-2 focus-visible:ring-offset-page"
       role="button"
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
-          // 阻止空格触发页面滚动（AggregatedCard 已是此写法，此处对齐）
           e.preventDefault();
           onClick();
         }
       }}
     >
-      <div className="relative aspect-[2/3] bg-chip">
-          <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
-            <svg className="w-8 h-8 text-faint" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 4v16m10-16v16M3 6a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm8 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6z" />
+      <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-chip ring-1 ring-line/80 shadow-soft-card dark:shadow-cinema-card transition-all duration-300 ease-out group-hover:-translate-y-1 group-hover:ring-accent/50 group-hover:shadow-cinema-glow">
+        <div aria-hidden="true" className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-faint/55">
+          <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 4v16m10-16v16M3 6a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm8 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6zm4 0a1 1 0 011-1h1a1 1 0 011 1v12a1 1 0 01-1 1h-1a1 1 0 01-1-1V6z" />
+          </svg>
+        </div>
+        <CandidateImage
+          key={JSON.stringify(candidates)}
+          candidates={candidates}
+          alt={item.title}
+          className="relative w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+        />
+        {/* 影院底部渐变暗角与悬停搜索播放提示 */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent opacity-35 group-hover:opacity-90 transition-opacity duration-300"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 transition-all duration-200"
+        >
+          <span className="flex items-center justify-center w-11 h-11 rounded-full bg-accent/90 text-on-accent shadow-lg backdrop-blur-sm ring-2 ring-white/25">
+            <svg className="w-5 h-5 translate-x-0.5" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
             </svg>
-          </div>
-        <CandidateImage key={JSON.stringify(candidates)} candidates={candidates} alt={item.title} className="relative w-full h-full object-cover" />
+          </span>
+        </div>
         {item.rating && (
-          <span className={cn('absolute top-1.5 right-1.5 tag bg-black/70 text-rating font-medium')}>
-            ★ {item.rating}
+          <span className="absolute top-2 right-2 inline-flex items-center gap-0.5 rounded-full backdrop-blur-md bg-black/60 ring-1 ring-white/15 px-2 py-0.5 text-[11px] font-semibold text-rating tabular-nums shadow-sm">
+            <span aria-hidden="true" className="text-[10px]">★</span>
+            {item.rating}
           </span>
         )}
       </div>
-      <div className="p-2">
-        <div className="text-xs font-medium text-content truncate" title={item.title}>
+      <div className="pt-2 px-0.5">
+        <div
+          className="text-[13px] font-medium text-content group-hover:text-accent transition-colors truncate leading-snug"
+          title={item.title}
+        >
           {item.title}
         </div>
       </div>

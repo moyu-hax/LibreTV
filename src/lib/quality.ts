@@ -17,6 +17,8 @@ export const QUALITY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  * 否则偶发失败会被当成永久结论，用户再也看不到画质。
  */
 export const QUALITY_FAIL_TTL_MS = 2 * 60 * 1000;
+/** 可播放状态随网络和签名地址变化，不能沿用画质的 30 天缓存。 */
+export const PLAYABILITY_TTL_MS = 5 * 60 * 1000;
 
 /**
  * 失败原因短标签：徽章上直接显示「未测到·超时」比只藏在 tooltip 里有用，
@@ -49,13 +51,15 @@ export function isRetryableTimeout(error?: string): boolean {
  * 只清理不过滤的话，过期条目会被当成终态显示，且因为「已有结论就不再探」而永不过期。
  */
 export function isQualityEntryFresh(entry: QualityEntry, now = Date.now()): boolean {
-  const ttl = entry.error ? QUALITY_FAIL_TTL_MS : QUALITY_TTL_MS;
+  const ttl = entry.error || entry.playable === false
+    ? QUALITY_FAIL_TTL_MS
+    : entry.playable ? PLAYABILITY_TTL_MS : QUALITY_TTL_MS;
   return now - entry.timestamp < ttl;
 }
 
 /** 缓存键：按「源 + 影片」，同一源的不同剧画质不同，不能按源整体记录 */
-export function qualityKey(sourceKey: string, vodId: string): string {
-  return `${sourceKey}:${vodId}`;
+export function qualityKey(sourceKey: string, vodId: string, episodeIndex = 0): string {
+  return `${sourceKey}:${vodId}${episodeIndex > 0 ? `:${episodeIndex}` : ''}`;
 }
 
 /**
@@ -120,6 +124,13 @@ export function mergeQualityEntries(
 
   for (const [key, value] of Object.entries(incoming)) {
     const prev = next[key];
+    // 最新试播结论必须能撤销旧的可播放状态，即使旧记录已经有实测画质。
+    if (value.playable !== undefined) {
+      next[key] = { ...value, height: value.height ?? prev?.height };
+      continue;
+    }
+    // 画质元数据可能晚于试播返回，不能抹掉真实解码结论及已验证线路。
+    if (prev?.playable !== undefined) continue;
     if (prev?.from === 'play') {
       if (value.from !== 'play') continue;
       const best = Math.max(prev.height ?? 0, value.height ?? 0);
@@ -171,6 +182,9 @@ export function describeQualityBadge(
 ): QualityBadgeView | undefined {
   if (loading) return { kind: 'loading', title: '正在探测画质…', retryable: false };
   if (!entry) return undefined;
+  if (entry.playable === false) {
+    return { kind: 'failed', label: '试播失败', title: entry.error || '当前浏览器无法播放，点击重新检测', retryable: true };
+  }
   const label = qualityLabel(entry.height);
   if (label) {
     return {
@@ -179,7 +193,9 @@ export function describeQualityBadge(
       title:
         entry.from === 'play'
           ? `播放实测的真实分辨率（${entry.height}P）`
-          : `解析播放列表得到的档位（${entry.height}P）`,
+          : entry.playable
+            ? `静音试播的真实分辨率（${entry.height}P）`
+            : `解析播放列表得到的档位（${entry.height}P）`,
       retryable: false,
     };
   }
@@ -228,7 +244,9 @@ export function summarizeQuality(entries: Array<QualityEntry | undefined>): Qual
   for (const entry of entries) {
     if (!entry) continue;
     total += 1;
-    if (entry.height !== undefined && entry.height > 0) {
+    if (entry.playable === false) {
+      failed += 1;
+    } else if (entry.height !== undefined && entry.height > 0) {
       known += 1;
       if (bestHeight === undefined || entry.height > bestHeight) bestHeight = entry.height;
     } else if (entry.error) {

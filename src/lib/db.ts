@@ -223,7 +223,15 @@ export async function exportConfig(): Promise<string> {
   const data: Record<string, unknown> = {
     viewingHistory: JSON.stringify(history),
   };
-  if (settings) data[PERSIST_KEY] = settings;
+  if (settings) {
+    try {
+      const snapshot = JSON.parse(settings) as { state?: Record<string, unknown> };
+      if (snapshot.state && typeof snapshot.state === 'object') delete snapshot.state.videoCorsApiKey;
+      data[PERSIST_KEY] = JSON.stringify(snapshot);
+    } catch {
+      // 无法识别的损坏快照不导出，避免把未检查的本地内容写进分享文件。
+    }
+  }
 
   return JSON.stringify({
     name: 'LibreTV-Settings',

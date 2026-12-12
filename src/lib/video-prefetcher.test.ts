@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computeWindow, indexAtTime, VideoPrefetcher } from './video-prefetcher';
-import { buildSegmentCacheKey, clearVideoCache } from './video-cache';
+import { buildSegmentCacheKey, clearVideoCache, DEFAULT_CACHE_SETTINGS, normalizeCacheSettings } from './video-cache';
 import { parseM3u8Playlist } from './m3u8-parse';
 import { rewriteM3u8 } from './m3u8';
 
@@ -8,6 +8,21 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   await clearVideoCache();
+});
+
+describe('分片缓存容量', () => {
+  it('默认单集与全局容量均为 1 GiB', () => {
+    expect(DEFAULT_CACHE_SETTINGS.maxBytesPerEpisode).toBe(1024 ** 3);
+    expect(DEFAULT_CACHE_SETTINGS.maxTotalBytes).toBe(1024 ** 3);
+  });
+
+  it('将旧版默认容量升级到 1 GiB，保留自定义容量', () => {
+    expect(normalizeCacheSettings({
+      enabled: true, horizonSeconds: 900, maxBytesPerEpisode: 800 * 1024 ** 2, maxTotalBytes: 2 * 1024 ** 3,
+    })).toMatchObject({ maxBytesPerEpisode: 1024 ** 3, maxTotalBytes: 1024 ** 3 });
+    expect(normalizeCacheSettings({ maxBytesPerEpisode: 600 * 1024 ** 2, maxTotalBytes: 1500 * 1024 ** 2 }))
+      .toMatchObject({ maxBytesPerEpisode: 600 * 1024 ** 2, maxTotalBytes: 1500 * 1024 ** 2 });
+  });
 });
 
 describe('computeWindow', () => {

@@ -2,13 +2,19 @@
 
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { QualityEntry, SourceConfig, LiveSourceConfig, SourceSearchOutcome } from './types';
+import type { QualityEntry, SourceConfig, LiveFetchMode, LiveSourceConfig, SourceSearchOutcome } from './types';
 import { normalizeDoubanCategories, type DoubanCategory } from './douban-categories';
 import { DEFAULT_DOUBAN_PROXY, type DoubanDataProxy, type DoubanImageProxy, type ProxyPreference } from './douban-proxy';
 import { migrateSkipMarks, type SkipMark, type SkipSegment } from './skip-marks';
 import { isQualityEntryFresh, mergeQualityEntries, qualityKey } from './quality';
+import {
+  DEFAULT_VIDEO_ENHANCE,
+  normalizeVideoEnhance,
+  type VideoEnhanceSettings,
+} from './video-enhance';
 import { clearLiveProbeResultsDb, loadLiveProbeResults, saveLiveProbeResults } from './db';
 import { PERSIST_KEY, createThrottledStorage, subscribePersistChanges } from './persist-storage';
+import { DEFAULT_PLAYBACK_BUFFER_MODE, type PlaybackBufferMode } from './playback-buffer';
 
 export interface DanmakuSettings {
   enabled: boolean; visible: boolean; antiOverlap: boolean;
@@ -17,7 +23,7 @@ export interface DanmakuSettings {
 }
 
 const DEFAULT_DANMAKU: DanmakuSettings = {
-  enabled: false, visible: true, antiOverlap: true, fontSize: 25, opacity: 0.8, speed: 5,
+  enabled: true, visible: true, antiOverlap: true, fontSize: 25, opacity: 0.8, speed: 5,
   marginTop: 0, marginBottom: 50, modes: [0, 1, 2],
 };
 
@@ -56,7 +62,24 @@ export interface AppSettings {
    * 开启时控制栏收起后画面底边常驻一条 3px 进度线；关闭后收起即完全隐藏。
    * 类名判定与同步见 lib/mini-progress-bar.ts。
    */
+  /** 底部细进度条 */
   miniProgressBar: boolean;
+  /** 优先最高画质（多码率 HLS 起播与自动档位尽量锁定最高清晰度） */
+  preferHighestQuality: boolean;
+  /** 点播 HLS 播放缓冲档位 */
+  playbackBufferMode: PlaybackBufferMode;
+  /** 浏览器通过 WebRTC 共享同一视频的分片，默认关闭。 */
+  p2pEnabled: boolean;
+  /** 直播浏览器直连失败后，是否允许回退本站（如 Vercel）代理；默认关闭以避免视频流占用部署流量。 */
+  liveProxyFallback: boolean;
+  /** 点播视频专用的 CORSAPI Worker 地址；为空时不启用。 */
+  videoCorsApiUrl: string;
+  /** CORSAPI Worker 的共享密钥；仅保存在本机配置，未配置密钥的 Worker 不可用。 */
+  videoCorsApiKey: string;
+  /** 用户是否显式修改过 CORSAPI 配置；false 时部署环境默认值可更新。 */
+  videoCorsApiTouched: boolean;
+  /** 本地实时画质增强（SVG 锐化 + 色彩/对比度调校，兼容硬件超分） */
+  videoEnhance: VideoEnhanceSettings;
   /** 跳过片段：按归一化剧名持久化，详见 lib/skip-marks.ts */
   skipMarks: Record<string, SkipMark>;
   /**
@@ -125,6 +148,8 @@ export interface LiveSubscription {
   name?: string;
   /** 该订阅关联的 XMLTV 节目单地址 */
   epg?: string;
+  /** M3U/TXT 列表获取方式；旧存量按代理处理 */
+  fetchMode?: LiveFetchMode;
   /** 上次同步成功时间 */
   lastSync?: number;
   /**
@@ -186,27 +211,6 @@ export function keyBelongsToSubscription(key: string, prefix: string): boolean {
   return key === prefix || key.startsWith(`${prefix}_`);
 }
 
-/** 点播源自动停用阈值：连续失败/超时达到该次数即暂停该源参与搜索 */
-export const SOURCE_DISABLE_THRESHOLD = 2;
-/**
- * 自动停用阶梯（毫秒），按「第几次被自动停用」逐级加重：
- * 固定时长的问题是，彻底挂掉的源会每隔 30 分钟被重新试一次、每次都要白等一轮超时；
- * 而偶发的网络抖动又不该被长期惩罚，所以第 1 级保持得很轻。
- * 下标 i 对应第 i+1 次停用；超出数组长度则进入长期停用（permanent）。
- */
-export const SOURCE_DISABLE_LADDER = [30 * 60 * 1000, 24 * 60 * 60 * 1000];
-
-/** 一次「源被自动停用」的事件，供调用方按级别提示 */
-export interface SourceDisableEvent {
-  key: string;
-  /** 本次是第几次被自动停用（从 1 起） */
-  level: number;
-  /** 是否已进入长期停用（阶梯用尽，需手动恢复） */
-  permanent: boolean;
-  /** 本次停用时长（毫秒）；长期停用时为 undefined */
-  ttlMs?: number;
-}
-
 /** 点播源健康度条目（按 sourceKey），随搜索结果滚动更新 */
 export interface SourceHealthEntry {
   ok: boolean;
@@ -215,12 +219,6 @@ export interface SourceHealthEntry {
   timedOut?: boolean;
   /** 连续失败/超时次数；成功时归零 */
   failStreak: number;
-  /** 命中阈值后的停用截止时间（epoch ms）；恢复成功后清除 */
-  disabledUntil?: number;
-  /** 累计的自动停用等级（决定惩罚时长）；每成功一次降一级 */
-  disableCount?: number;
-  /** 阶梯用尽后的长期停用：不设到期时间，只能由用户手动恢复 */
-  permanent?: boolean;
   timestamp: number;
 }
 
@@ -278,13 +276,13 @@ interface AppState extends AppSettings {
   /** 用订阅内容整体替换该订阅名下的直播源，返回新增数量 */
   applySubscriptionLive: (subUrl: string, list: Omit<LiveSourceConfig, 'key'>[]) => number;
   setLiveEnvSources: (list: LiveSourceConfig[]) => void;
-  addLiveSubscription: (url: string, name?: string, epg?: string) => void;
+  addLiveSubscription: (url: string, name?: string, epg?: string, fetchMode?: LiveFetchMode) => void;
   /** 删除直播源；返回被删快照供撤销，不存在时返回 null */
   removeLiveSubscription: (url: string) => RemovedLiveSnapshot | null;
   /** 撤销删除直播源（恢复条目与其启用状态） */
   restoreLiveSubscription: (snapshot: RemovedLiveSnapshot) => void;
-  /** 更新直播源的名称/EPG（地址不可改：换地址等于换源，会影响启用状态与最近观看关联） */
-  updateLiveSubscription: (url: string, patch: { name?: string; epg?: string }) => void;
+  /** 更新直播源名称、EPG 或列表获取方式；地址不可改（换地址等于换源） */
+  updateLiveSubscription: (url: string, patch: { name?: string; epg?: string; fetchMode?: LiveFetchMode }) => void;
   markLiveSynced: (url: string, name?: string, epg?: string) => void;
   toggleLiveSelected: (url: string) => void;
   /** 批量启停直播源：一次 set 完成，避免逐条 toggle 的 O(n) 次持久化 */
@@ -298,17 +296,8 @@ interface AppState extends AppSettings {
   /** 合并写入测活结果，并顺带清理过期条目 */
   setLiveProbeResults: (entries: Record<string, LiveProbeEntry>) => void;
   clearLiveProbeResults: () => void;
-  /**
-   * 记录一次搜索的逐源健康度；连续失败/超时达到阈值即暂停该源参与搜索。
-   * 停用时长按阶梯逐级加重（30 分钟 → 24 小时 → 长期停用），且每成功一次降一级：
-   * 偶发抽风的源会自行回落，从未成功过的死源才会升到长期停用。
-   * 不直接改 selectedKeys（用户勾选意图保留，且避免变更引用触发搜索重发），
-   * 参与搜索与否由调用方经 isSourceDisabled 过滤。
-   * 返回本次「新进入停用」的事件列表（供调用方按级别 toast 提示）。
-   */
-  recordSourceHealth: (outcomes: SourceSearchOutcome[]) => SourceDisableEvent[];
-  /** 清除单个源的健康度记录（手动恢复入口） */
-  clearSourceHealth: (key: string) => void;
+  /** 记录逐源搜索/测活状态，仅用于展示，不因失败暂停源参与搜索。 */
+  recordSourceHealth: (outcomes: SourceSearchOutcome[]) => void;
   /**
    * 写入画质记录（播放实测与懒探测共用同一份缓存）。
    * 实测值优先级高于探测值：解析 m3u8 得到的只是源站声明的档位，
@@ -329,7 +318,16 @@ interface AppState extends AppSettings {
 
 /** 全部可用直播源（预置 + 用户订阅）合并视图 */
 export function allLiveSources(state: Pick<AppState, 'liveEnvSources' | 'liveSubscriptions'>): LiveSourceConfig[] {
-  return [...state.liveEnvSources, ...state.liveSubscriptions.map((s) => ({ key: `sub_${s.url}`, name: s.name || s.url, url: s.url, epg: s.epg }))];
+  return [
+    ...state.liveEnvSources.map((s) => ({ ...s, fetchMode: s.fetchMode ?? 'proxy' })),
+    ...state.liveSubscriptions.map((s) => ({
+      key: `sub_${s.url}`,
+      name: s.name || s.url,
+      url: s.url,
+      epg: s.epg,
+      fetchMode: s.fetchMode ?? 'proxy',
+    })),
+  ];
 }
 
 function nextCustomKey(apiList: SourceConfig[]): string {
@@ -367,7 +365,7 @@ export const useAppStore = create<AppState>()(
       yellowFilter: true,
       adFilter: true,
       doubanEnabled: true,
-      recommendSource: 'hot-list',
+      recommendSource: 'douban',
       recommendSourceTouched: false,
       doubanCategories: [],
       doubanDataProxy: { mode: DEFAULT_DOUBAN_PROXY, customUrl: '' },
@@ -378,6 +376,14 @@ export const useAppStore = create<AppState>()(
       volumeBoost: false,
       // 细进度条默认开启：这是多年既有行为，新增的只是「可以关掉」的入口
       miniProgressBar: true,
+      preferHighestQuality: true,
+      playbackBufferMode: DEFAULT_PLAYBACK_BUFFER_MODE,
+      p2pEnabled: false,
+      liveProxyFallback: false,
+      videoCorsApiUrl: '',
+      videoCorsApiKey: '',
+      videoCorsApiTouched: false,
+      videoEnhance: DEFAULT_VIDEO_ENHANCE,
       skipMarks: {},
       // 自动跳过默认开启，但只有用户真正标记过片段才生效
       autoSkipSegments: true,
@@ -578,7 +584,7 @@ export const useAppStore = create<AppState>()(
         for (const s of list) {
           const current = byUrl.get(s.url);
           if (!current) {
-            nextByUrl.set(s.url, { url: s.url, name: s.name, epg: s.epg, fromSubscriptions: [subUrl] });
+            nextByUrl.set(s.url, { url: s.url, name: s.name, epg: s.epg, fetchMode: s.fetchMode ?? 'proxy', fromSubscriptions: [subUrl] });
           } else if (current.fromSubscriptions.length === 0 || current.fromSubscriptions.includes(subUrl)) {
             nextByUrl.set(s.url, current);
           } else {
@@ -630,14 +636,14 @@ export const useAppStore = create<AppState>()(
         });
       },
 
-      addLiveSubscription: (url, name, epg) => {
+      addLiveSubscription: (url, name, epg, fetchMode = 'proxy') => {
         const trimmed = url.trim();
         if (!trimmed || get().liveSubscriptions.some((s) => s.url === trimmed)) return;
         set({
           // 手动添加的源无订阅归属（fromSubscriptions 为空），订阅同步不会接管
           liveSubscriptions: [
             ...get().liveSubscriptions,
-            { url: trimmed, name, epg, fromSubscriptions: [] },
+            { url: trimmed, name, epg, fetchMode, fromSubscriptions: [] },
           ],
           // 新添加的订阅默认启用
           liveSelectedUrls: [...new Set([...get().liveSelectedUrls, trimmed])],
@@ -741,64 +747,25 @@ export const useAppStore = create<AppState>()(
       },
 
       recordSourceHealth: (outcomes) => {
-        if (outcomes.length === 0) return [];
+        if (outcomes.length === 0) return;
         const now = Date.now();
         const health: Record<string, SourceHealthEntry> = {};
-        // 顺带清理陈旧条目：超过 7 天没再参与过搜索的源，其惩罚等级一并作废
+        // 仅保留最近 7 天的状态供设置页展示。
         for (const [key, e] of Object.entries(get().sourceHealth)) {
           if (now - e.timestamp < 7 * 24 * 60 * 60 * 1000) health[key] = e;
         }
-        const events: SourceDisableEvent[] = [];
         for (const o of outcomes) {
           const prev = health[o.sourceKey];
-          // 停用期已过 → 上一次的连续失败已被「停用 + 恢复」打断，重新从 1 开始累计
-          const interrupted = !!prev?.disabledUntil && prev.disabledUntil <= now;
-          const failStreak = o.ok ? 0 : interrupted ? 1 : (prev?.failStreak ?? 0) + 1;
-          // 成功一次即降一级（而非清零）：偶发抽风的源会自己降回来，
-          // 从未成功过的死源才会一路升到长期停用
-          const disableCount = o.ok
-            ? Math.max(0, (prev?.disableCount ?? 0) - 1)
-            : (prev?.disableCount ?? 0);
-          // entry 覆盖旧记录：成功时停用标记随之消失（立即恢复）
-          const entry: SourceHealthEntry = {
+          health[o.sourceKey] = {
             ok: o.ok,
             ms: o.ms,
             error: o.error,
             timedOut: o.timedOut,
-            failStreak,
-            disableCount,
+            failStreak: o.ok ? 0 : (prev?.failStreak ?? 0) + 1,
             timestamp: now,
           };
-          if (!o.ok && failStreak >= SOURCE_DISABLE_THRESHOLD) {
-            const alreadyDisabled = prev?.permanent === true || (prev?.disabledUntil ?? 0) > now;
-            if (alreadyDisabled) {
-              // 已在停用期内（正常不会参与搜索，此处仅作防御）：保持原等级与截止时间
-              entry.disableCount = prev?.disableCount ?? disableCount;
-              entry.disabledUntil = prev?.disabledUntil;
-              entry.permanent = prev?.permanent;
-            } else {
-              // 第 N 次被停用 → 取阶梯第 N 级；阶梯用尽则进入长期停用
-              const nextLevel = disableCount + 1;
-              const ttlMs: number | undefined = SOURCE_DISABLE_LADDER[nextLevel - 1];
-              entry.disableCount = nextLevel;
-              if (ttlMs === undefined) {
-                entry.permanent = true;
-              } else {
-                entry.disabledUntil = now + ttlMs;
-              }
-              events.push({ key: o.sourceKey, level: nextLevel, permanent: ttlMs === undefined, ttlMs });
-            }
-          }
-          health[o.sourceKey] = entry;
         }
         set({ sourceHealth: health });
-        return events;
-      },
-
-      clearSourceHealth: (key) => {
-        const next = { ...get().sourceHealth };
-        delete next[key];
-        set({ sourceHealth: next });
       },
 
       markEnvSubsSeen: (urls) => {
@@ -892,8 +859,16 @@ export const useAppStore = create<AppState>()(
       // v8：订阅新增 refreshDays / failStreak——两者都缺省即「纯手动 + 无失败记录」，
       //     与旧行为完全一致，因此无需改写存量数据，仅借版本号让 migrate 跑一遍。
       // v9：首页推荐新增自定义栏目列表；老快照补空数组，继续使用内置分类。
+      // v11：首页推荐数据源默认改为豆瓣（douban），未主动修改过偏好的旧快照自动切换。
+      // v12：新增优先最高画质（preferHighestQuality）与本地画质增强（videoEnhance）。
+      // v13：新增点播 CORSAPI Worker 地址（videoCorsApiUrl）。
+      // v14：新增 CORSAPI Worker 共享密钥。
+      // v15：直播播放默认仅由浏览器直连；代理回退改为显式开关，默认关闭。
+      // v16：取消点播源自动停用，清除旧健康度中的停用标记并保留搜索状态。
+      // v17：新增强力播放缓冲默认值。
+      // v18：允许部署环境更新 CORSAPI 默认值，同时保留用户显式设置。
       // 此前未声明 version 的存量数据会被视为 v0 并走 migrate 补齐。
-      version: 10,
+      version: 18,
       migrate: (persisted, version) => {
         const state = { ...((persisted ?? {}) as Partial<AppState>) };
         if (!Array.isArray(state.liveRecent)) state.liveRecent = [];
@@ -952,6 +927,33 @@ export const useAppStore = create<AppState>()(
           state.doubanCategories = normalizeDoubanCategories(state.doubanCategories);
         }
         if (version < 10) state.danmaku = { ...DEFAULT_DANMAKU, ...state.danmaku };
+        if (version < 11 && !state.recommendSourceTouched && state.recommendSource === 'hot-list') {
+          state.recommendSource = 'douban';
+        }
+        if (version < 12) {
+          if (typeof state.preferHighestQuality !== 'boolean') state.preferHighestQuality = true;
+          state.videoEnhance = normalizeVideoEnhance(state.videoEnhance);
+        }
+        if (typeof state.videoCorsApiUrl !== 'string') state.videoCorsApiUrl = '';
+        if (typeof state.videoCorsApiKey !== 'string') state.videoCorsApiKey = '';
+        if (version < 18) state.videoCorsApiTouched = Boolean(state.videoCorsApiUrl || state.videoCorsApiKey);
+        if (typeof state.videoCorsApiTouched !== 'boolean') state.videoCorsApiTouched = false;
+        if (typeof state.liveProxyFallback !== 'boolean') state.liveProxyFallback = false;
+        if (version < 17 || !['standard', 'enhanced', 'max'].includes(state.playbackBufferMode as string)) {
+          state.playbackBufferMode = DEFAULT_PLAYBACK_BUFFER_MODE;
+        }
+        if (version < 16) {
+          state.sourceHealth = Object.fromEntries(
+            Object.entries(state.sourceHealth ?? {}).map(([key, entry]) => [key, {
+              ok: entry.ok,
+              ms: entry.ms,
+              error: entry.error,
+              timedOut: entry.timedOut,
+              failStreak: entry.failStreak,
+              timestamp: entry.timestamp,
+            }])
+          );
+        }
         return state as AppState;
       },
       // envSources 由服务端每次下发，不进 localStorage；
@@ -981,6 +983,14 @@ export const useAppStore = create<AppState>()(
         danmaku: s.danmaku,
         volumeBoost: s.volumeBoost,
         miniProgressBar: s.miniProgressBar,
+        preferHighestQuality: s.preferHighestQuality,
+        playbackBufferMode: s.playbackBufferMode,
+        p2pEnabled: s.p2pEnabled,
+        liveProxyFallback: s.liveProxyFallback,
+        videoCorsApiUrl: s.videoCorsApiUrl,
+        videoCorsApiKey: s.videoCorsApiKey,
+        videoCorsApiTouched: s.videoCorsApiTouched,
+        videoEnhance: s.videoEnhance,
         skipMarks: s.skipMarks,
         autoSkipSegments: s.autoSkipSegments,
         imageProxyMode: s.imageProxyMode,
@@ -1052,21 +1062,6 @@ export function resolveSource(
 }
 
 /**
- * 源当前是否处于自动停用期（连续超时/失败触发）。
- * 临时停用到期后此判断自然翻转为 false，即「到期自动恢复参与搜索」的懒实现；
- * 长期停用（阶梯用尽）没有到期时间，只有手动恢复（clearSourceHealth）才能解除。
- */
-export function isSourceDisabled(
-  state: Pick<AppState, 'sourceHealth'>,
-  key: string,
-  now = Date.now()
-): boolean {
-  const e = state.sourceHealth[key];
-  if (!e) return false;
-  return e.permanent === true || (!!e.disabledUntil && e.disabledUntil > now);
-}
-
-/**
  * 读取某「源 + 影片」的画质记录（直接查内存态，不订阅 store）。
  * 结果列表一次可能有十几张卡片 × 十几个来源，订阅整个 map 会让每次探测
  * 结果都触发所有卡片重渲染，因此只在展开面板 / 探测回调时用 getState 读。
@@ -1079,22 +1074,18 @@ export function readQuality(sourceKey: string, vodId: string): QualityEntry | un
 }
 
 /** 批量读取：一次拿多个「源 + 影片」的画质，避免逐个 getState */
-export function readQualities(pairs: Array<{ sourceKey: string; vodId: string }>): Record<string, QualityEntry> {
+export function readQualities(pairs: Array<{ sourceKey: string; vodId: string; episodeIndex?: number }>): Record<string, QualityEntry> {
   const map = useAppStore.getState().qualityMap;
   const out: Record<string, QualityEntry> = {};
   for (const p of pairs) {
-    const key = qualityKey(p.sourceKey, p.vodId);
+    const key = qualityKey(p.sourceKey, p.vodId, p.episodeIndex);
     const entry = map[key];
     if (entry && isQualityEntryFresh(entry)) out[key] = entry;
   }
   return out;
 }
 
-/**
- * 源是否来自一个被用户整体停用的订阅。
- * 与 isSourceDisabled 分开判断：一个是用户主动关的、一个是系统按连续失败关的，
- * 提示文案与恢复方式都不同，混在一起用户就看不懂源为什么不生效了。
- */
+/** 源是否来自一个被用户整体停用的订阅。 */
 export function isInDisabledSubscription(
   state: Pick<AppState, 'subscriptions'>,
   key: string

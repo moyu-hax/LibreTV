@@ -98,10 +98,14 @@ function VisitCounter() {
   }, []);
 
   return (
-    <p className="inline-flex items-baseline gap-2 justify-self-end whitespace-nowrap rounded-full border border-line bg-chip/60 px-3 py-1 text-xs text-muted tabular-nums">
-      <span>本站访问量 <span id="busuanzi_site_pv" className="font-semibold text-accent">{counts?.site_pv ?? '—'}</span> 次</span>
-      <span aria-hidden="true" className="text-faint">·</span>
-      <span>本站访客数 <span id="busuanzi_site_uv" className="font-semibold text-accent">{counts?.site_uv ?? '—'}</span> 人</span>
+    <p className="inline-flex items-center gap-2 justify-self-center md:justify-self-end whitespace-nowrap rounded-full border border-line/70 bg-chip/50 px-3 py-1 text-[11px] text-muted tabular-nums">
+      <span>
+        访问 <span id="busuanzi_site_pv" className="font-semibold text-accent">{counts?.site_pv ?? '—'}</span>
+      </span>
+      <span aria-hidden="true" className="text-line">·</span>
+      <span>
+        访客 <span id="busuanzi_site_uv" className="font-semibold text-accent">{counts?.site_uv ?? '—'}</span>
+      </span>
     </p>
   );
 }
@@ -111,21 +115,28 @@ export function SiteFooter() {
   const { version } = useAuth();
   const upstreamUpdate = useUpstreamUpdate(version);
   return (
-    <footer className="mt-auto grid items-center gap-2 border-t border-line px-4 py-3 sm:px-6 md:grid-cols-[1fr_auto_1fr]">
-      <p className="justify-self-center text-xs text-faint md:col-start-2">
-        <a
-          href="https://github.com/LibreSpark/LibreTV"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="group relative inline-block cursor-help hover:text-accent"
-        >
-          LibreTV{version ? ` v${version}` : ''}
-          {version && <UpdateTip update={upstreamUpdate} />}
-        </a>
-        {' · '}
-        AGPL-3.0 License
-      </p>
-      {process.env.NEXT_PUBLIC_BUSUANZI_ENABLED !== 'false' && <VisitCounter key={pathname} />}
+    <footer className="mt-auto border-t border-line/60 bg-surface/40 backdrop-blur-sm">
+      <div className="max-w-7xl mx-auto grid items-center gap-2.5 px-4 py-4 sm:px-6 md:grid-cols-[1fr_auto_1fr]">
+        <p className="justify-self-center text-xs text-faint md:col-start-2 flex items-center gap-1.5">
+          <a
+            href="https://github.com/LibreSpark/LibreTV"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group relative inline-flex items-center gap-1.5 cursor-help font-medium text-muted hover:text-accent transition-colors"
+          >
+            LibreTV
+            {version && (
+              <span className="rounded-full bg-chip border border-line/70 px-1.5 py-0.5 text-[10px] font-mono text-faint group-hover:border-accent/40 group-hover:text-accent transition-colors">
+                v{version}
+              </span>
+            )}
+            {version && <UpdateTip update={upstreamUpdate} />}
+          </a>
+          <span aria-hidden className="text-line">·</span>
+          <span>AGPL-3.0</span>
+        </p>
+        {process.env.NEXT_PUBLIC_BUSUANZI_ENABLED !== 'false' && <VisitCounter key={pathname} />}
+      </div>
     </footer>
   );
 }

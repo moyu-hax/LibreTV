@@ -120,10 +120,9 @@ export function Dropdown<T extends string>({
           role="listbox"
           aria-label={ariaLabel}
           className={cn(
-            'absolute right-0 top-full z-50 mt-1.5 min-w-full w-max max-h-60 overflow-y-auto py-1',
-            // 窄屏限制宽度：按内容宽度 + nowrap 会把面板撑出手机视口
+            'absolute right-0 top-full z-50 mt-1.5 min-w-full w-max max-h-60 overflow-y-auto p-1',
             'max-w-[calc(100vw-2rem)]',
-            'rounded-xl border border-line bg-surface-raised shadow-xl animate-fade-in'
+            'rounded-xl border border-line/80 bg-surface-raised/95 backdrop-blur-xl shadow-2xl animate-scale-in'
           )}
         >
           {options.map((o, i) => {
@@ -137,8 +136,8 @@ export function Dropdown<T extends string>({
                   onMouseEnter={() => setActive(i)}
                   onClick={() => pick(o.value)}
                   className={cn(
-                    'flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors',
-                    i === active && 'bg-hover'
+                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors',
+                    i === active && 'bg-hover/80'
                   )}
                 >
                   <span className="min-w-0">

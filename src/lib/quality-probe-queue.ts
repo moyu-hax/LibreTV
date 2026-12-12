@@ -56,6 +56,7 @@ export interface ProbeQueue {
 const cancelled = (item: QualityProbeItem): QualityProbeResult => ({
   sourceKey: item.source.key,
   vodId: item.id,
+  episodeIndex: item.episodeIndex,
   error: '探测已取消',
 });
 
@@ -115,8 +116,8 @@ export function createProbeQueue(deps: ProbeQueueDeps): ProbeQueue {
           const runPromise = deps.run(
             items,
             (result) => {
-              answered.add(qualityKey(result.sourceKey, result.vodId));
-              settle(qualityKey(result.sourceKey, result.vodId), result);
+              answered.add(qualityKey(result.sourceKey, result.vodId, result.episodeIndex));
+              settle(qualityKey(result.sourceKey, result.vodId, result.episodeIndex), result);
             },
             controller.signal
           );
@@ -139,16 +140,18 @@ export function createProbeQueue(deps: ProbeQueueDeps): ProbeQueue {
             settle(key, { ...cancelled(items[index]) });
           }
         } catch (err) {
-          const message = err instanceof Error && err.message === '探测超时' ? '探测超时' : '探测失败';
+          const message = err instanceof Error ? err.message : '探测失败';
           for (const [index, key] of keys.entries()) {
             if (answered.has(key)) continue;
             settle(key, {
               sourceKey: items[index].source.key,
               vodId: items[index].id,
+              episodeIndex: items[index].episodeIndex,
               error: message,
             });
           }
         } finally {
+          controller.abort();
           controllers.delete(controller);
           active -= 1;
           if (pending.size > 0) schedule();
@@ -174,7 +177,7 @@ export function createProbeQueue(deps: ProbeQueueDeps): ProbeQueue {
     push(items, onStart) {
       const unique = new Map<string, QualityProbeItem>();
       for (const item of items) {
-        const key = qualityKey(item.source.key, item.id);
+        const key = qualityKey(item.source.key, item.id, item.episodeIndex);
         if (!unique.has(key)) unique.set(key, item);
       }
 
@@ -195,7 +198,7 @@ export function createProbeQueue(deps: ProbeQueueDeps): ProbeQueue {
 
       return Promise.all(waits).then((results) => {
         const out: Record<string, QualityProbeResult> = {};
-        for (const result of results) out[qualityKey(result.sourceKey, result.vodId)] = result;
+        for (const result of results) out[qualityKey(result.sourceKey, result.vodId, result.episodeIndex)] = result;
         return out;
       });
     },

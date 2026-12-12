@@ -3,17 +3,17 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Header } from '@/components/header';
+import { Header, requestOpenSettings } from '@/components/header';
 import { RecommendSection } from '@/components/douban-section';
 import { DetailModal } from '@/components/detail-modal';
 import { AggregatedCard, aggregateResults } from '@/components/video-card';
-import { useAppStore, resolveSource, isInDisabledSubscription, isSourceDisabled } from '@/lib/store';
+import { useAppStore, resolveSource, isInDisabledSubscription } from '@/lib/store';
 import { api } from '@/lib/client-api';
 import type { SearchResultItem, SourceSearchOutcome } from '@/lib/types';
 import { SearchHistoryDropdown, useSearchHistory } from '@/components/search-history';
-import { cn, formatDisableTtl, validateSourceUrl } from '@/lib/utils';
+import { cn, validateSourceUrl } from '@/lib/utils';
 import { useToast } from '@/components/toast';
-import { EmptyState } from '@/components/states';
+import { EmptyState, Spinner } from '@/components/states';
 import { Icon } from '@/components/icon';
 
 /**
@@ -42,7 +42,6 @@ function HomeContent() {
   const envSources = useAppStore((s) => s.envSources);
   const selectedKeys = useAppStore((s) => s.selectedKeys);
   const yellowFilter = useAppStore((s) => s.yellowFilter);
-  const sourceHealth = useAppStore((s) => s.sourceHealth);
   const subscriptions = useAppStore((s) => s.subscriptions);
   const [input, setInput] = useState(urlQuery);
   const [detailItem, setDetailItem] = useState<SearchResultItem | null>(null);
@@ -55,7 +54,21 @@ function HomeContent() {
     if (urlQuery) setInput(urlQuery);
   }, [urlQuery]);
 
-  // 源名回显：失败/停用提示里显示友好名称而非裸 key
+  // 快捷键 `/` 快速聚焦搜索框（不在输入框/弹窗内时生效）
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // 源名回显：失败提示里显示友好名称而非裸 key
   const sourceName = (key: string) =>
     customAPIs.find((a) => a.key === key)?.name ??
     envSources.find((a) => a.key === key)?.name ??
@@ -71,22 +84,16 @@ function HomeContent() {
         seen.add(s.key);
         return true;
       })
-      // 自动停用期内的源不参与搜索（到期自动恢复）
-      .filter((s) => !isSourceDisabled({ sourceHealth }, s.key))
       // 所属订阅被整体停用的源同样跳过（无损：各源勾选状态保留，重新启用即恢复）
       .filter((s) => !isInDisabledSubscription({ subscriptions }, s.key));
-  }, [customAPIs, envSources, selectedKeys, sourceHealth, subscriptions]);
-  const disabledSources = useMemo(
-    () => selectedKeys.filter((key) => isSourceDisabled({ sourceHealth }, key)),
-    [selectedKeys, sourceHealth]
-  );
+  }, [customAPIs, envSources, selectedKeys, subscriptions]);
   // 来自已关闭订阅的源：勾选状态还在，但本次搜索用不到，必须明确告知
   const offSubscriptionSources = useMemo(
     () =>
       selectedKeys.filter(
-        (key) => !isSourceDisabled({ sourceHealth }, key) && isInDisabledSubscription({ subscriptions }, key)
+        (key) => isInDisabledSubscription({ subscriptions }, key)
       ),
-    [selectedKeys, sourceHealth, subscriptions]
+    [selectedKeys, subscriptions]
   );
 
   const searchQuery = useQuery({
@@ -99,14 +106,7 @@ function HomeContent() {
         // 逐源结算即更新：结果边搜边渲染，同时滚动健康度
         onSource: (outcome) => {
           setStreamedOutcomes((prev) => [...prev, outcome]);
-          for (const ev of useAppStore.getState().recordSourceHealth([outcome])) {
-            toast(
-              ev.permanent
-                ? `「${sourceName(ev.key)}」多次失败，已停止参与搜索，可在设置中恢复`
-                : `「${sourceName(ev.key)}」连续超时/失败，已停用 ${formatDisableTtl(ev.ttlMs ?? 0)}`,
-              'warning'
-            );
-          }
+          useAppStore.getState().recordSourceHealth([outcome]);
         },
       });
     },
@@ -166,28 +166,37 @@ function HomeContent() {
     <div className="flex flex-1 flex-col">
       <Header />
 
-      <main className="relative flex-1 max-w-6xl w-full mx-auto px-4 py-6">
-        {/* 首屏氛围渐变 */}
+      <main className="relative flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {/* 首屏影院光晕 */}
         {!urlQuery && (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 h-[420px] -z-10"
-            style={{
-              background:
-                'radial-gradient(60% 60% at 50% 0%, rgba(35,173,229,0.10) 0%, rgba(35,173,229,0.03) 45%, transparent 75%)',
-            }}
-          />
+            className="pointer-events-none absolute inset-x-0 -top-6 h-[380px] -z-10 overflow-hidden"
+          >
+            <div
+              className="mx-auto h-full max-w-3xl opacity-90 dark:opacity-100"
+              style={{
+                background:
+                  'radial-gradient(58% 58% at 50% 10%, rgb(var(--c-accent) / 0.14) 0%, rgba(99, 102, 241, 0.05) 45%, transparent 75%)',
+              }}
+            />
+          </div>
         )}
 
-        {/* 搜索区 */}
-        <section className={cn('flex flex-col items-center', urlQuery ? 'mb-6' : 'mt-8 mb-8')}>
+        {/* 搜索英雄区 */}
+        <section className={cn('flex flex-col items-center', urlQuery ? 'mb-7' : 'mt-4 sm:mt-8 mb-10 sm:mb-12')}>
           {!urlQuery && (
-            <header className="text-center mb-6">
-              <h1 className="text-4xl sm:text-5xl font-bold brand-gradient">LibreTV</h1>
+            <header className="text-center mb-6 sm:mb-7 space-y-2.5">
+              <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight brand-gradient">
+                LibreTV
+              </h1>
+              <p className="text-xs sm:text-sm text-muted tracking-wide">
+                自由聚合影视搜索 · 无广告 · 纯净观影体验
+              </p>
             </header>
           )}
           {urlQuery && <h1 className="sr-only">LibreTV 视频搜索</h1>}
-          {/* 定位容器比胶囊宽一圈：浮层按它的宽度对齐，接缝处不会与胶囊边框错位 1px */}
+
           <div ref={searchHistory.containerRef} className="relative w-full max-w-2xl">
             <form
               className="w-full"
@@ -196,26 +205,20 @@ function HomeContent() {
                 runSearch(input);
               }}
             >
-              {/* 输入框与搜索按钮合并为一个胶囊：内部无边框，焦点态由容器统一表达；
-                  下拉展开时改为「上圆下直」并隐去底边，与下方浮层拼成同一个面板 */}
               <div
                 className={cn(
-                  // 12px 圆角矩形（非胶囊）：收起态与展开态共用同一组上圆角，
-                  // 展开时输入框这部分形状完全不发生变化，上下圆角也与下拉保持一致；
-                  // 右侧与上下不留内边距，由搜索按钮拉伸填满、与搜索框边缘贴合
-                  'flex items-stretch min-h-12 pl-4 border',
-                  'transition-[background-color,border-color,border-radius] duration-200',
+                  'flex items-center min-h-[3.25rem] pl-4 pr-1.5 py-1.5 border shadow-soft-card dark:shadow-cinema-card',
+                  'transition-all duration-200',
                   searchHistory.visible
-                    ? // 展开时：外框（含上圆角）沿用输入框的聚焦样式不变，只把底边改为内部分隔线，
-                      // 使输入区在展开状态下仍是边界清晰的独立输入框，而非与列表糊成一片
-                      'rounded-t-xl rounded-b-none border-accent border-b-line bg-surface-raised'
-                    : 'rounded-xl border-line bg-chip focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/40'
+                    ? 'rounded-t-2xl rounded-b-none border-accent/80 border-b-line bg-surface-raised'
+                    : 'rounded-2xl border-line/90 bg-surface/90 dark:bg-chip/80 backdrop-blur-md hover:border-muted/50 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25 focus-within:bg-surface-raised'
                 )}
               >
+                <Icon name="search" className="w-[18px] h-[18px] text-faint shrink-0 mr-3" />
                 <input
                   ref={inputRef}
-                  className="flex-1 min-w-0 pr-2 bg-transparent text-sm text-content placeholder:text-faint focus:outline-none"
-                  placeholder="输入影片名称..."
+                  className="flex-1 min-w-0 pr-2 bg-transparent text-sm sm:text-[15px] text-content placeholder:text-faint focus:outline-none"
+                  placeholder="搜索电影、剧集、动漫、综艺..."
                   value={input}
                   maxLength={100}
                   onChange={(e) => {
@@ -235,10 +238,10 @@ function HomeContent() {
                       : undefined
                   }
                 />
-                {input && (
+                {input ? (
                   <button
                     type="button"
-                    className="shrink-0 self-center mr-1 p-1.5 rounded-full text-faint hover:text-content hover:bg-hover transition-colors"
+                    className="shrink-0 mr-1.5 p-1.5 rounded-full text-faint hover:text-content hover:bg-hover transition-colors"
                     onClick={() => {
                       setInput('');
                       searchHistory.resetActive();
@@ -248,24 +251,20 @@ function HomeContent() {
                   >
                     <Icon name="close" className="w-4 h-4" />
                   </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex kbd mr-2 text-faint" title="按 / 快捷键聚焦搜索">
+                    /
+                  </kbd>
                 )}
-                {/* 主操作按钮：贴合搜索框右端——右侧圆角跟随容器、左侧直角，展开时右下角
-                    跟着容器一起改直角；按压改用亮度反馈（缩放会让贴合边缘露出缝隙） */}
                 <button
                   type="submit"
-                  className={cn(
-                    'btn-primary shrink-0 px-4 font-medium transition-[background-color,filter] active:brightness-90',
-                    '!rounded-l-none',
-                    searchHistory.visible ? '!rounded-tr-xl !rounded-br-none' : '!rounded-r-xl'
-                  )}
+                  className="btn-primary shrink-0 h-9 px-4 sm:px-5 rounded-xl text-sm font-semibold shadow-sm"
                 >
-                  <Icon name="search" className="w-4 h-4" />
                   搜索
                 </button>
               </div>
             </form>
 
-            {/* 最近搜索：与输入框无缝拼接；浮层不占文档流，出现/消失不会顶动下方内容 */}
             {searchHistory.visible && (
               <SearchHistoryDropdown
                 id="home-search-history"
@@ -277,31 +276,74 @@ function HomeContent() {
               />
             )}
           </div>
+
+          {/* 源状态快捷条（仅未搜索首屏展示） */}
+          {!urlQuery && (
+            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => requestOpenSettings('vod')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full px-3 py-1 border transition-colors',
+                  selectedSources.length > 0
+                    ? 'border-line/70 bg-chip/50 text-muted hover:border-accent/40 hover:text-content'
+                    : 'border-warning/35 bg-warning/10 text-warning hover:bg-warning/15'
+                )}
+              >
+                <span
+                  className={cn(
+                    'w-1.5 h-1.5 rounded-full',
+                    selectedSources.length > 0 ? 'bg-success' : 'bg-warning'
+                  )}
+                  aria-hidden
+                />
+                {selectedSources.length > 0
+                  ? `已就绪 ${selectedSources.length} 个点播源`
+                  : customAPIs.length + envSources.length > 0
+                    ? '点播源未勾选 · 点击管理'
+                    : '尚未配置点播源 · 点击添加'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 搜索结果 */}
         {urlQuery && (
           <section aria-label="搜索结果" className="mb-10">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm text-muted">
-                “<span className="text-content">{urlQuery}</span>” 的搜索结果
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-line/60">
+              <h2 className="flex flex-wrap items-center gap-2 text-sm text-muted">
+                <span>
+                  “<span className="font-semibold text-content">{urlQuery}</span>” 的搜索结果
+                </span>
                 {isSearching ? (
-                  <span className="text-faint">
-                    （已就绪 {streamedOutcomes.length}/{selectedSources.length} 个源…）
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-0.5 text-xs text-accent tabular-nums">
+                    <Spinner size="sm" />
+                    已就绪 {streamedOutcomes.length}/{selectedSources.length} 个源…
                   </span>
                 ) : (
                   searchQuery.data && (
-                    <span className="text-faint">
-                      （{groups.length} 部影片 · {list.length} 条结果{failures.length > 0 && `，${failures.length} 个源失败`}）
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-chip border border-line/70 px-2.5 py-0.5 text-xs text-faint tabular-nums">
+                      {groups.length} 部影片 · {list.length} 条来源
+                      {failures.length > 0 && ` · ${failures.length} 源失败`}
                     </span>
                   )
                 )}
               </h2>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  setInput('');
+                  router.push('/', { scroll: false });
+                }}
+              >
+                返回推荐
+              </button>
             </div>
 
             {failures.length > 0 && (
-              <div className="mb-3 text-xs bg-chip rounded-lg px-3 py-2 flex flex-wrap gap-x-3 gap-y-1">
-                <span className="text-faint">{isSearching ? '以下源暂时无响应：' : '部分点播源请求失败：'}</span>
+              <div className="mb-3 text-xs bg-chip/70 border border-line/70 rounded-xl px-3.5 py-2.5 flex flex-wrap gap-x-3 gap-y-1">
+                <span className="text-faint font-medium">{isSearching ? '以下源暂时无响应：' : '部分点播源请求失败：'}</span>
                 {failures.map((f) => (
                   <span key={f.sourceKey} className={f.timedOut ? 'text-warning' : 'text-faint'}>
                     {f.timedOut ? '⏱' : '✗'} {sourceName(f.sourceKey)}
@@ -311,15 +353,8 @@ function HomeContent() {
               </div>
             )}
 
-            {disabledSources.length > 0 && (
-              <div className="mb-3 text-xs text-faint bg-chip rounded-lg px-3 py-2">
-                {disabledSources.length} 个源因连续超时/失败已暂停参与搜索（临时停用的到期自动恢复，
-                长期停用的需在设置中手动恢复）：{disabledSources.map((key) => sourceName(key)).join('、')}
-              </div>
-            )}
-
             {offSubscriptionSources.length > 0 && (
-              <div className="mb-3 text-xs text-faint bg-chip rounded-lg px-3 py-2">
+              <div className="mb-3 text-xs text-faint bg-chip/70 border border-line/70 rounded-xl px-3.5 py-2.5">
                 {offSubscriptionSources.length} 个源所属的订阅已停用，未参与本次搜索（在设置 → 数据源订阅中可重新启用）：
                 {offSubscriptionSources.map((key) => sourceName(key)).join('、')}
               </div>
@@ -329,7 +364,7 @@ function HomeContent() {
               <NoSourceGuide hasSources={customAPIs.length > 0 || envSources.length > 0} />
             ) : list.length > 0 ? (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-start">
                   {visibleGroups.map((group) => (
                     <AggregatedCard
                       key={group.key}
@@ -340,9 +375,9 @@ function HomeContent() {
                   ))}
                 </div>
                 {groups.length > visibleCount && (
-                  <div className="flex justify-center mt-4">
+                  <div className="flex justify-center mt-6">
                     <button
-                      className="btn-ghost btn-sm"
+                      className="btn-ghost"
                       onClick={() => setVisibleCount((v) => v + RESULT_PAGE_SIZE)}
                     >
                       加载更多（还有 {groups.length - visibleCount} 部）
@@ -356,8 +391,13 @@ function HomeContent() {
               <EmptyState
                 icon="search"
                 title="没有找到匹配的结果"
-                description="请尝试其他关键词或更换点播源"
-                className="!py-16"
+                description="请尝试其他关键词，或在设置中启用更多点播源"
+                action={
+                  <button className="btn-ghost btn-sm" onClick={() => requestOpenSettings('vod')}>
+                    管理点播源
+                  </button>
+                }
+                className="!py-14"
               />
             )}
           </section>
@@ -381,15 +421,18 @@ function HomeContent() {
 
 function ResultsSkeleton() {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
       {Array.from({ length: 6 }).map((_, i) => (
-        // 结构对齐真实结果卡（左侧缩略图 + 右侧文字块），避免占位与真实卡片形状不符
-        <div key={i} className="card flex h-28 overflow-hidden">
-          <div className="w-[105px] sm:w-[120px] shrink-0 bg-chip animate-pulse" />
-          <div className="flex-1 p-2.5 space-y-2">
-            <div className="h-4 w-3/4 rounded bg-chip animate-pulse" />
-            <div className="h-3 w-1/2 rounded bg-chip animate-pulse" />
-            <div className="h-3 w-full rounded bg-chip animate-pulse" />
+        <div key={i} className="card flex h-[168px] overflow-hidden">
+          <div className="w-[104px] sm:w-[116px] shrink-0 skeleton" />
+          <div className="flex-1 p-3 space-y-2.5">
+            <div className="h-4 w-3/4 rounded-md skeleton" />
+            <div className="flex gap-1.5">
+              <div className="h-4 w-12 rounded-full skeleton" />
+              <div className="h-4 w-10 rounded-full skeleton" />
+            </div>
+            <div className="h-3 w-full rounded-md skeleton" />
+            <div className="h-3 w-2/3 rounded-md skeleton" />
           </div>
         </div>
       ))}
@@ -397,22 +440,38 @@ function ResultsSkeleton() {
   );
 }
 
-/** 无点播源 / 未勾选点播源时的引导（替代旧版首屏静默空白） */
+/** 无点播源 / 未勾选点播源时的引导 */
 function NoSourceGuide({ hasSources = false }: { hasSources?: boolean }) {
   return (
-    <div className="border border-dashed border-line rounded-xl p-10 text-center max-w-lg mx-auto">
-      <h3 className="text-content font-medium mb-2">{hasSources ? '尚未勾选点播源' : '先添加一个点播源'}</h3>
+    <div className="border border-dashed border-line/80 bg-card/60 rounded-2xl p-8 sm:p-10 text-center max-w-xl mx-auto">
+      <div className="w-12 h-12 mx-auto mb-3.5 rounded-2xl bg-accent/15 text-accent flex items-center justify-center">
+        <Icon name="link" className="w-6 h-6" />
+      </div>
+      <h3 className="text-base font-semibold text-content mb-2">
+        {hasSources ? '尚未勾选点播源' : '先添加一个点播源'}
+      </h3>
       <p className="text-sm text-muted leading-relaxed">
         {hasSources ? (
-          <>点击右上角「设置」，勾选要参与搜索的点播源后重新搜索。</>
+          <>在设置中勾选要参与搜索的点播源，保存后即可重新搜索。</>
         ) : (
           <>
-            LibreTV 不内置任何采集站。点击右上角「设置 → 添加 API」，填入一个
-            Apple CMS 采集站地址（如 <code className="text-accent text-xs">https://example.com/api.php/provide/vod</code>），
-            勾选后即可开始搜索。
+            LibreTV 不内置任何采集站。你可以手动添加 Apple CMS 接口（如{' '}
+            <code className="text-accent text-xs font-mono">https://example.com/api.php/provide/vod</code>），
+            或通过远程订阅链接一键导入。
           </>
         )}
       </p>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+        <button type="button" className="btn-primary" onClick={() => requestOpenSettings('vod')}>
+          <Icon name="plus" className="w-4 h-4" />
+          {hasSources ? '前往勾选点播源' : '添加点播源'}
+        </button>
+        {!hasSources && (
+          <button type="button" className="btn-ghost" onClick={() => requestOpenSettings('subs')}>
+            导入数据源订阅
+          </button>
+        )}
+      </div>
     </div>
   );
 }

@@ -36,6 +36,16 @@ describe('浏览器个人弹幕配置', () => {
     stop();
   });
 
+  it('配置导出会移除点播 CORSAPI Worker 密钥', async () => {
+    storage.set(PERSIST_KEY, JSON.stringify({ state: { videoCorsApiKey: 'private-worker-secret', subscriptions: [] }, version: 14 }));
+    vi.spyOn(db.history, 'toArray').mockResolvedValue([]);
+
+    const exported = await exportConfig();
+
+    expect(exported).not.toContain('private-worker-secret');
+    expect(JSON.parse(exported).data[PERSIST_KEY]).toBe(JSON.stringify({ state: { subscriptions: [] }, version: 14 }));
+  });
+
   it('同站更换 Token、切换服务和恢复默认都获得新的查询范围', () => {
     const revisions = new Set<number>([useDanmakuProfile.getState().revision]);
     for (const config of [personal, { ...personal, token: 'different' }, { ...personal, baseUrl: 'https://second.example' }, null]) {

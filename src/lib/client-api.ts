@@ -3,6 +3,8 @@
 import type { DanmakuResponse, DanmakuWork, DanmakuEpisode, DanmakuSelection } from './types';
 import type { DanmakuServiceConfig } from './danmaku-config';
 import type { DoubanDataRoute } from './douban-proxy';
+import type { LiveFetchMode } from './types';
+import { parseLivePlaylist } from './m3u-parser';
 
 import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult } from './types';
 
@@ -274,8 +276,35 @@ export const api = {
 
   /** —— 直播 / IPTV —— */
 
-  /** 拉取并解析 M3U 订阅；force=1 跳过服务端缓存 */
-  livePlaylist: (url: string, force = false, signal?: AbortSignal) => {
+  /** 拉取并解析 M3U / TXT 直播订阅；直连由浏览器请求，代理走本站服务端 */
+  livePlaylist: async (url: string, force = false, signal?: AbortSignal, fetchMode: LiveFetchMode = 'proxy') => {
+    if (fetchMode === 'direct') {
+      if (typeof window !== 'undefined' && window.location.protocol === 'https:' && url.startsWith('http://')) {
+        throw new Error('当前页面使用 HTTPS，浏览器会拦截直连 HTTP 订阅；请切换到“代理”获取，或使用 HTTPS 订阅地址');
+      }
+
+      let response: Response;
+      try {
+        response = await fetch(url, { signal, cache: 'no-store', mode: 'cors' });
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (err instanceof TypeError) {
+          throw new Error('浏览器无法读取源站响应（可能未开放 CORS，或网络无法直连）；请切换到“代理”获取');
+        }
+        throw err;
+      }
+      if (!response.ok) throw new Error(`订阅地址请求失败: ${response.status}`);
+      const text = await response.text();
+      if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(text)) {
+        throw new Error('订阅地址返回了网页而不是直播列表，源站可能拒绝了当前请求');
+      }
+      const playlist = parseLivePlaylist(text, url);
+      if (playlist.channels.length === 0) {
+        throw new Error('订阅内容没有解析到频道，请确认返回的是 M3U 或“频道名,地址”TXT 列表，且播放地址使用 HTTP/HTTPS');
+      }
+      return playlist;
+    }
+
     const sp = new URLSearchParams({ url });
     if (force) sp.set('force', '1');
     return request<LivePlaylistResponse>(`/api/live/playlist?${sp.toString()}`, { signal });
@@ -289,10 +318,10 @@ export const api = {
   },
 
   /** 直播订阅探活：以拉取解析耗时与频道数衡量可用性 */
-  liveTest: async (url: string) => {
+  liveTest: async (url: string, fetchMode: LiveFetchMode = 'proxy') => {
     const start = performance.now();
     try {
-      const playlist = await api.livePlaylist(url, true);
+      const playlist = await api.livePlaylist(url, true, undefined, fetchMode);
       return { ok: true, ms: Math.round(performance.now() - start), count: playlist.channels.length, error: undefined as string | undefined };
     } catch (err) {
       return { ok: false, ms: Math.round(performance.now() - start), count: 0, error: err instanceof Error ? err.message : '失败' };
@@ -316,6 +345,47 @@ export const api = {
         signal,
       }
     ),
+
+  /** 测试 CORSAPI Worker 的连通性、浏览器 CORS 与共享密钥校验。 */
+  testVideoCorsApi: async (baseUrl: string, key: string) => {
+    let base: URL;
+    try {
+      base = new URL(baseUrl.trim());
+    } catch {
+      throw new Error('请输入有效的 Worker 根地址');
+    }
+    const localHttp = base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+    if ((base.protocol !== 'https:' && !localHttp) || base.username || base.password || base.pathname !== '/' || base.search || base.hash) {
+      throw new Error('Worker 地址必须是 HTTPS 根地址');
+    }
+    if (!key.trim()) throw new Error('请先填写 CORSAPI 密钥');
+
+    const startedAt = performance.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    let response: Response;
+    try {
+      response = await fetch(`${base.origin}/health`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${key.trim()}` },
+        cache: 'no-store',
+        mode: 'cors',
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Worker 测试超时');
+      if (error instanceof TypeError) throw new Error('Worker 无法连接或未允许浏览器 CORS 请求');
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (response.status === 401) throw new Error('Worker 密钥不匹配');
+    if (response.status === 503) throw new Error('Worker 未配置 CORSAPI_KEY');
+    if (!response.ok) throw new Error(`Worker 返回 HTTP ${response.status}，请部署提供的 worker.js`);
+    const result = (await response.json()) as { ok?: boolean; authRequired?: boolean };
+    if (!result.ok || !result.authRequired) throw new Error('Worker 可访问，但未启用密钥验证；请部署提供的 worker.js');
+    return { ok: true as const, ms: Math.round(performance.now() - startedAt) };
+  },
 
   /**
    * 流式测活：服务端以 NDJSON 逐条推送（命中缓存的立即返回），

@@ -46,13 +46,28 @@ const config: Config = {
       keyframes: {
         'fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },
         'slide-up': {
-          from: { opacity: '0', transform: 'translateY(8px)' },
-          to: { opacity: '1', transform: 'translateY(0)' },
+          from: { opacity: '0', transform: 'translateY(10px) scale(0.99)' },
+          to: { opacity: '1', transform: 'translateY(0) scale(1)' },
+        },
+        'scale-in': {
+          from: { opacity: '0', transform: 'scale(0.96)' },
+          to: { opacity: '1', transform: 'scale(1)' },
+        },
+        shimmer: {
+          '0%': { backgroundPosition: '-200% 0' },
+          '100%': { backgroundPosition: '200% 0' },
         },
       },
       animation: {
-        'fade-in': 'fade-in 0.2s ease-out',
-        'slide-up': 'slide-up 0.25s ease-out',
+        'fade-in': 'fade-in 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
+        'slide-up': 'slide-up 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+        'scale-in': 'scale-in 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+        shimmer: 'shimmer 1.8s ease-in-out infinite',
+      },
+      boxShadow: {
+        'cinema-card': '0 10px 30px -12px rgba(0, 0, 0, 0.55)',
+        'cinema-glow': '0 0 0 1px rgba(56, 189, 248, 0.25), 0 12px 32px -10px rgba(56, 189, 248, 0.22)',
+        'soft-card': '0 4px 20px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04)',
       },
     },
   },

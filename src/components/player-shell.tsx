@@ -1,21 +1,35 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Artplayer from 'artplayer';
 import Hls, { type HlsConfig } from 'hls.js';
+import { HlsJsP2PEngine } from 'p2p-media-loader-hlsjs';
 import { mountPlayerDanmaku } from './player-danmaku';
-import type { DanmakuComment } from '@/lib/types';
+import { VideoEnhancePanel } from './video-enhance-panel';
+import { Icon } from './icon';
+import type { DanmakuComment, PlaybackRoute } from '@/lib/types';
+import {
+  DEFAULT_VIDEO_ENHANCE,
+  buildSharpenMatrix,
+  buildVideoFilterCss,
+  formatHlsLevels,
+  isEnhanceActive,
+  pickHighestLevelIndex,
+  type HlsQualityOption,
+  type VideoEnhanceSettings,
+} from '@/lib/video-enhance';
 
 import { PlaybackRecovery, describeHlsError } from '@/lib/playback-recovery';
 import { createHlsLoader } from '@/lib/hls-loader';
+import { normalizeCorsApiBase, playbackUrl } from '@/lib/playback-probe';
 import {
   getVideoPrefetcher,
   getNextEpisodePrefetcher,
 } from '@/lib/video-prefetcher';
 import { attachVolumeBoost, type VolumeBoostHandle } from '@/lib/volume-boost';
 import { CONTROL_SHOW_CLASS, syncMiniProgressBar } from '@/lib/mini-progress-bar';
-import { loadCacheSettings } from '@/lib/video-cache';
+import { getPlaybackBufferConfig, type PlaybackBufferMode } from '@/lib/playback-buffer';
 import { formatTime } from '@/lib/utils';
 import { prefersTouchPointer } from '@/lib/touch-pointer';
 import {
@@ -85,6 +99,19 @@ interface PlayerShellProps {
    * 关闭后收起即完全隐藏。类名同步见 lib/mini-progress-bar.ts。
    */
   miniProgressBar?: boolean;
+  /** 优先最高画质（提高 HLS 初始带宽估值并在多码率清单中优先锁定最高档位） */
+  preferHighestQuality?: boolean;
+  playbackBufferMode?: PlaybackBufferMode;
+  p2pEnabled?: boolean;
+  preferredRoute?: PlaybackRoute;
+  videoCorsApiUrl?: string;
+  videoCorsApiKey?: string;
+  sourceReferer?: string;
+  /** 本地实时画质增强配置（SVG 锐化 + 色彩/对比度微调） */
+  videoEnhance?: VideoEnhanceSettings;
+  /** 外部控制画质增强面板开关（页面操作条与播放器控制栏共用） */
+  enhanceOpen?: boolean;
+  onEnhanceOpenChange?: (open: boolean) => void;
   /** 中段两步态的起点：由页面层持有，面板与快捷键共用同一份状态 */
   pendingStart: number | null;
   /** 更新中段起点；null 表示取消或已消费 */
@@ -108,8 +135,8 @@ interface PlayerShellProps {
    * 单码率 m3u8 / 直链的分辨率只能等解码后才知道，播放一次后回写缓存，
    * 下次搜索同一部剧就能直接显示画质，不必再探测。
    */
-  onQuality?: (height: number) => void;
-  /** 恢复策略判源不可用（重试耗尽/格式硬失败）时回调：父级弹出换源面板 */
+  onQuality?: (height: number, route: PlaybackRoute) => void;
+  /** 恢复策略判源不可用（重试耗尽/格式硬失败）时回调：父级引导到播放源栏目 */
   onRequestSwitchSource?: (reason: string) => void;
   /** 控制条上的上一集 / 下一集：不在播放器里也能切集，省得回到页面按钮 */
   onPrevEpisode?: () => void;
@@ -131,6 +158,16 @@ export function PlayerShell({
   autoSkipSegments,
   volumeBoost,
   miniProgressBar = true,
+  preferHighestQuality = true,
+  playbackBufferMode = 'max',
+  p2pEnabled = false,
+  preferredRoute,
+  videoCorsApiUrl = '',
+  videoCorsApiKey = '',
+  sourceReferer,
+  videoEnhance = DEFAULT_VIDEO_ENHANCE,
+  enhanceOpen = false,
+  onEnhanceOpenChange,
   pendingStart,
   onPendingStart,
   onPlayerApi,
@@ -155,7 +192,15 @@ export function PlayerShell({
   const hlsRef = useRef<Hls | null>(null);
   const danmakuRef = useRef<ReturnType<typeof mountPlayerDanmaku> | null>(null);
   const [danmakuControlHost, setDanmakuControlHost] = useState<HTMLElement | null>(null);
+  const [enhanceControlHost, setEnhanceControlHost] = useState<HTMLElement | null>(null);
   const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null);
+  const [hlsLevels, setHlsLevels] = useState<HlsQualityOption[]>([]);
+  /** -1 表示自动，>=0 表示用户或策略锁定的 hls.levels 下标 */
+  const [selectedLevel, setSelectedLevel] = useState<number>(-1);
+  const [activeHeight, setActiveHeight] = useState<number | undefined>(undefined);
+  const [p2pPeers, setP2pPeers] = useState(0);
+  const lastReportedQualityRef = useRef('');
+  const sharpenFilterId = `libretv-sharpen-${useId().replace(/:/g, '')}`;
   const volumeBoostRef = useRef<VolumeBoostHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
@@ -166,6 +211,7 @@ export function PlayerShell({
   // 始终持有最新 props/回调，避免重建播放器
   const propsRef = useRef({
     url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
+    preferHighestQuality, playbackBufferMode, p2pEnabled, preferredRoute, videoCorsApiUrl, videoCorsApiKey, sourceReferer, videoEnhance, onEnhanceOpenChange,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment, onOpenDanmaku,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
@@ -173,6 +219,7 @@ export function PlayerShell({
   });
   propsRef.current = {
     url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
+    preferHighestQuality, playbackBufferMode, p2pEnabled, preferredRoute, videoCorsApiUrl, videoCorsApiKey, sourceReferer, videoEnhance, onEnhanceOpenChange,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment, onOpenDanmaku,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
@@ -181,7 +228,14 @@ export function PlayerShell({
 
   /** 上报实测画质：多次上报取大值由调用方决定，这里只管把拿到的高度传出去 */
   const reportQuality = (height: number) => {
-    if (height > 0) propsRef.current.onQuality?.(height);
+    if (height > 0) {
+      setActiveHeight(height);
+      const route = currentPlaybackRouteRef.current;
+      const key = `${propsRef.current.url}|${height}|${route}`;
+      if (lastReportedQualityRef.current === key) return;
+      lastReportedQualityRef.current = key;
+      propsRef.current.onQuality?.(height, route);
+    }
   };
 
   // 跨集共享、每次换集重置的播放链路状态
@@ -189,8 +243,8 @@ export function PlayerShell({
   // 仅当有分片真正进入 MSE buffer 后才视为恢复，错误遮罩才能被清除。
   const mediaHealthyRef = useRef(true);
   const playbackStartedRef = useRef(false);
-  // 起播阶段的 video 元素级错误允许自愈重试一次（重建 hls/MSE）
-  const videoErrorRetryUsedRef = useRef(false);
+  // 起播阶段按线路各自允许一次 video 元素级自愈重试（重建 hls/MSE）。
+  const videoErrorFallbackRoutesRef = useRef(new Set<PlaybackRoute>());
   // 进度恢复每集只执行一次（MANIFEST_PARSED 可能因代理回退再次触发）
   const restoredRef = useRef(false);
   // 某些 HLS 源在 MANIFEST_PARSED 时 duration 仍未就绪，延迟到媒体元数据可用后恢复
@@ -199,6 +253,7 @@ export function PlayerShell({
   const lastPrefetchEnsureRef = useRef(0);
   // setupHls 可能改走代理形式，video:error 重试要用最近一次的地址
   const currentMediaUrlRef = useRef(url);
+  const currentPlaybackRouteRef = useRef<PlaybackRoute>('direct');
   // 本集的恢复策略实例：跨直连/代理两级重建共享计数
   const recoveryRef = useRef<PlaybackRecovery | null>(null);
   // 自然播完标记，卸载时不回写进度（避免覆盖「已看完」记录）
@@ -225,31 +280,41 @@ export function PlayerShell({
   // 片段缓存开启时调大 hls.js 自身缓冲，缓冲之外的空窗由预取器补齐
   const buildHlsConfig = (): Partial<HlsConfig> => {
     const p = propsRef.current;
-    const cacheSettings = loadCacheSettings();
-    const cacheEnabled = cacheSettings.enabled && !!p.episodeKey;
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const buffer = getPlaybackBufferConfig(p.playbackBufferMode, mobile);
     return {
       debug: false,
       enableWorker: true,
-      backBufferLength: 90,
-      maxBufferLength: cacheEnabled ? 120 : 30,
-      maxMaxBufferLength: cacheEnabled ? 600 : 60,
-      maxBufferSize: (cacheEnabled ? 90 : 30) * 1000 * 1000,
+      backBufferLength: buffer.backBufferLength,
+      maxBufferLength: buffer.maxBufferLength,
+      maxMaxBufferLength: buffer.maxMaxBufferLength,
+      maxBufferSize: buffer.maxBufferSize,
       maxBufferHole: 0.5,
       fragLoadingMaxRetry: 6,
       fragLoadingRetryDelay: 1000,
       manifestLoadingMaxRetry: 3,
       manifestLoadingRetryDelay: 1000,
       startLevel: -1,
-      abrEwmaDefaultEstimate: 500_000,
+      // 提高初始带宽估值并关闭窗口尺寸限档：多码率源避免在小窗或起播阶段被压到低清档
+      abrEwmaDefaultEstimate: p.preferHighestQuality ? 5_000_000 : 2_000_000,
+      capLevelToPlayerSize: false,
       appendErrorMaxRetry: 5,
       // 组合 loader：广告过滤（blockAd 随设置）+ 片段缓存命中（cacheEnabled）
       loader: createHlsLoader(Hls, { blockAd: p.adFilter }) as unknown as HlsConfig['loader'],
+      xhrSetup: (xhr, url) => {
+        const current = propsRef.current;
+        const base = normalizeCorsApiBase(current.videoCorsApiUrl);
+        if (base && current.videoCorsApiKey && url.startsWith(`${base}/`)) {
+          xhr.setRequestHeader('Authorization', `Bearer ${current.videoCorsApiKey}`);
+        }
+      },
     };
   };
 
   // 当前集预取（episodeKey 缺省 = 关闭，见 ensure 内部 settings.enabled 判断）
   const ensurePrefetch = (mediaUrl: string, currentTime: number, horizonSeconds?: number) => {
     const p = propsRef.current;
+    if (currentPlaybackRouteRef.current === 'corsapi') return;
     if (!p.episodeKey) return;
     getVideoPrefetcher().ensure({
       m3u8Url: mediaUrl,
@@ -369,17 +434,27 @@ export function PlayerShell({
   };
 
   /**
-   * 初始化/切换 HLS。allowProxyFallback：直连致命网络错误（CORS/防盗链/分片被拒）时，
-   * 自动改走同源 cookie 鉴权的 /api/proxy 重试一次。
+   * 初始化/切换 HLS。直连失败时先尝试已配置的 CORSAPI，再回退本站 /api/proxy。
    * 注意：不销毁 ArtPlayer，只销毁并重建 hls，从而保留网页全屏等播放器状态。
    */
-  const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowProxyFallback: boolean) => {
+  const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowRouteFallback: boolean) => {
     restoreCleanupRef.current?.();
     restoreCleanupRef.current = null;
     hlsRef.current?.destroy();
+    hlsRef.current = null;
+    lastReportedQualityRef.current = '';
+    setP2pPeers(0);
+    const p = propsRef.current;
+    if (mediaUrl === p.url && p.preferredRoute) {
+      const preferredRoute = p.preferredRoute === 'corsapi' && !p.videoCorsApiKey ? 'proxy' : p.preferredRoute;
+      mediaUrl = playbackUrl(mediaUrl, preferredRoute, p.sourceReferer, p.videoCorsApiUrl);
+    }
+    currentPlaybackRouteRef.current = mediaUrl === p.url
+      ? 'direct'
+      : mediaUrl.startsWith('/api/proxy')
+        ? 'proxy'
+        : mediaUrl === playbackUrl(p.url, 'corsapi', undefined, p.videoCorsApiUrl) ? 'corsapi' : 'direct';
     currentMediaUrlRef.current = mediaUrl;
-    const hls = new Hls(buildHlsConfig());
-    hlsRef.current = hls;
 
     let restoreInFlight = false;
     const restoreAndStart = async () => {
@@ -403,7 +478,7 @@ export function PlayerShell({
         restoredRef.current = true;
         restoreCleanupRef.current?.();
         restoreCleanupRef.current = null;
-        ensurePrefetch(mediaUrl, prefetchAnchor);
+        if (hlsRef.current) ensurePrefetch(mediaUrl, prefetchAnchor);
         video.play().catch(() => {});
       } catch {
         // IndexedDB 读取失败时不阻塞播放，后续事件仍可再次尝试恢复。
@@ -419,27 +494,68 @@ export function PlayerShell({
       restoreEvents.forEach((event) => video.removeEventListener(event, onRestoreEvent));
     };
 
+    const originalUrl = currentPlaybackRouteRef.current === 'direct' ? mediaUrl : p.url;
+    if (/\.mp4(?:[?#]|$)/i.test(originalUrl) || (!Hls.isSupported() && video.canPlayType('application/vnd.apple.mpegurl'))) {
+      if (currentPlaybackRouteRef.current === 'corsapi' && p.videoCorsApiKey) {
+        const authorizedUrl = new URL(mediaUrl);
+        authorizedUrl.searchParams.set('key', p.videoCorsApiKey);
+        mediaUrl = authorizedUrl.toString();
+      }
+      video.src = mediaUrl;
+      video.load();
+      return;
+    }
+    if (!Hls.isSupported()) {
+      setError('当前浏览器不支持此视频格式，请使用支持 HLS 的浏览器');
+      return;
+    }
+
+    const config = buildHlsConfig();
+    const engine = p.p2pEnabled && typeof RTCPeerConnection !== 'undefined'
+      ? new HlsJsP2PEngine({ core: {
+          // 保留完整 URL，避免把不同授权/不同版本的内容混进同一 swarm。
+          swarmId: `${window.location.origin}|${originalUrl}|ad=${p.adFilter}`,
+          httpDownloadInitialTimeoutMs: 0,
+          urgentBufferThreshold: 30,
+        } })
+      : undefined;
+    if (engine) {
+      const loaders = engine.getConfigForHlsJs();
+      Object.assign(config, loaders, {
+        // 缓存命中沿用本地数据，未命中由 P2P/HTTP loader 加载。
+        fLoader: createHlsLoader(Hls, { baseLoader: loaders.fLoader as HlsConfig['loader'] }),
+      });
+      engine.addEventListener('onPeerConnect', () => setP2pPeers((count) => count + 1));
+      engine.addEventListener('onPeerClose', () => setP2pPeers((count) => Math.max(0, count - 1)));
+    }
+    const hls = new Hls(config);
+    hlsRef.current = hls;
+    engine?.bindHls(hls);
     hls.loadSource(mediaUrl);
     hls.attachMedia(video);
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       recoveryRef.current?.markHealthy();
-      // master playlist 的档位高度：多码率源在这里就能拿到上限
-      const heights = hls.levels
-        .map((level) => level.height)
-        .filter((h): h is number => typeof h === 'number' && h > 0);
-      if (heights.length > 0) reportQuality(Math.max(...heights));
+      const formatted = formatHlsLevels(hls.levels);
+      setHlsLevels(formatted);
+      if (propsRef.current.preferHighestQuality && hls.levels.length > 1) {
+        const bestIndex = pickHighestLevelIndex(hls.levels);
+        if (bestIndex >= 0) {
+          hls.currentLevel = bestIndex;
+          setSelectedLevel(bestIndex);
+        }
+      } else {
+        setSelectedLevel(-1);
+      }
       // 进度恢复改由 restoreAndStart 处理：duration 未就绪时不消费标记，挂事件重试
       void restoreAndStart();
     });
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+      const level = hls.levels[data.level];
+      if (level?.height && level.height > 0) setActiveHeight(level.height);
+    });
     // 播放链路恢复（FRAG_LOADED / MANIFEST_PARSED）：静默窗外清零连续失败计数
     hls.on(Hls.Events.FRAG_LOADED, () => recoveryRef.current?.markHealthy());
-    // 单码率源在 MANIFEST 阶段拿不到 height（清单尚未解析），这里补一次。
-    // 注意 data.level 是档位下标，分辨率在 levelInfo 上
-    hls.on(Hls.Events.LEVEL_LOADED, (_evt, data) => {
-      const height = data.levelInfo?.height;
-      if (typeof height === 'number') reportQuality(height);
-    });
     // 分片真正进入 MSE buffer 才算媒体恢复：此时视频轨可渲染，错误态可解除
     hls.on(Hls.Events.FRAG_BUFFERED, () => {
       mediaHealthyRef.current = true;
@@ -454,15 +570,17 @@ export function PlayerShell({
         case 'ignore':
           break;
         case 'retry': {
-          // 前两次重试保留直连；达到退避阈值或清单级错误时升级为代理形式
-          // （同源 cookie 鉴权，规避 CORS/防盗链/分片被拒）
+          // 前两次保留当前线路；达到退避阈值或清单级错误时切换到下一条线路。
           if (
-            allowProxyFallback &&
-            !mediaUrl.startsWith('/api/proxy') &&
+            allowRouteFallback &&
+            currentPlaybackRouteRef.current !== 'proxy' &&
             (decision.attempt >= 2 || data.details === 'manifestLoadError')
           ) {
-            showHint('直连失败，改用代理重试...');
-            setupHls(video, `/api/proxy?url=${encodeURIComponent(mediaUrl)}`, false);
+            const currentRoute = currentPlaybackRouteRef.current;
+            const current = propsRef.current;
+            const nextRoute: PlaybackRoute = currentRoute === 'direct' && current.videoCorsApiKey && normalizeCorsApiBase(current.videoCorsApiUrl) ? 'corsapi' : 'proxy';
+            showHint(nextRoute === 'corsapi' ? '直连失败，改用 CORSAPI 重试...' : '当前线路失败，改用本站代理重试...');
+            setupHls(video, playbackUrl(p.url, nextRoute, propsRef.current.sourceReferer, propsRef.current.videoCorsApiUrl), nextRoute !== 'proxy');
             return;
           }
           showHint(`${decision.reason}（第 ${decision.attempt} 次）...`);
@@ -484,6 +602,7 @@ export function PlayerShell({
             propsRef.current.onRequestSwitchSource?.(decision.reason);
           } else {
             setError(`视频加载失败，${message}，请尝试其他视频源`);
+            propsRef.current.onRequestSwitchSource?.(message);
           }
           break;
         }
@@ -496,7 +615,7 @@ export function PlayerShell({
     if (!targetUrl) return;
     mediaHealthyRef.current = true;
     playbackStartedRef.current = false;
-    videoErrorRetryUsedRef.current = false;
+    videoErrorFallbackRoutesRef.current.clear();
     restoredRef.current = false;
     lastPrefetchEnsureRef.current = 0;
     // 跳过片段按集重置：上一集已处理过不意味新一集也处理过
@@ -506,11 +625,15 @@ export function PlayerShell({
     endedRef.current = false;
     updateSkipPrompt(null);
     setUndoSkip(null);
+    recoveryRef.current?.dispose();
     recoveryRef.current = new PlaybackRecovery();
     // 换集时清掉上一集的预取窗口，避免带宽被旧集占用
     getVideoPrefetcher().stop();
     setError('');
     setShowPoster(true);
+    setHlsLevels([]);
+    setSelectedLevel(-1);
+    setActiveHeight(undefined);
     const art = artRef.current;
     if (!art) return;
     setupHls(art.video, targetUrl, true);
@@ -529,7 +652,7 @@ export function PlayerShell({
     // 初始化每集状态
     mediaHealthyRef.current = true;
     playbackStartedRef.current = false;
-    videoErrorRetryUsedRef.current = false;
+    videoErrorFallbackRoutesRef.current.clear();
     restoredRef.current = false;
     recoveryRef.current = new PlaybackRecovery();
     endedRef.current = false;
@@ -542,7 +665,7 @@ export function PlayerShell({
     const art = new Artplayer({
       container: containerRef.current,
       url: initialUrl,
-      type: 'm3u8',
+      type: /\.mp4(?:[?#]|$)/i.test(initialUrl) ? 'mp4' : 'm3u8',
       volume: 0.8,
       autoplay: true,
       pip: true,
@@ -564,12 +687,13 @@ export function PlayerShell({
       playsInline: true,
       airplay: true,
       hotkey: false,
-      theme: '#2563eb',
+      theme: '#38bdf8',
       lang: navigator.language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en',
       moreVideoAttr: { crossOrigin: 'anonymous', playsInline: true },
       // 上/下集放在播放键右侧：换集是看剧最高频的动作，不该让用户滚回页面下方找按钮
       controls: [
         { name: 'danmaku', position: 'right', index: 25, html: '', mounted: setDanmakuControlHost },
+        { name: 'enhance', position: 'right', index: 26, html: '', mounted: setEnhanceControlHost },
         {
           name: 'prev-episode',
           index: 11,
@@ -592,6 +716,9 @@ export function PlayerShell({
         },
       ],
       customType: {
+        mp4: (video: HTMLVideoElement, mediaUrl: string) => {
+          setupHls(video, mediaUrl, true);
+        },
         m3u8: (video: HTMLVideoElement, mediaUrl: string) => {
           setupHls(video, mediaUrl, true);
         },
@@ -600,6 +727,10 @@ export function PlayerShell({
     artRef.current = art;
     danmakuRef.current = mountPlayerDanmaku(art, () => propsRef.current.onOpenDanmaku());
     setPanelHost(art.template.$player);
+    // 挂载即同步画质增强滤镜（持久化偏好）
+    if (art.video) {
+      art.video.style.filter = buildVideoFilterCss(propsRef.current.videoEnhance, sharpenFilterId);
+    }
 
     // 音量放大：起播后（src 已就绪）才挂 Web Audio 增益图，避免空 src / CORS 误判。
     // 默认关闭（设置项 volumeBoost）：不接入时完全不碰音频链路。
@@ -686,7 +817,7 @@ export function PlayerShell({
      */
     const reportVideoHeight = () => {
       const height = art.video?.videoHeight;
-      if (typeof height === 'number' && height > 0) reportQuality(height);
+      if (art.video?.readyState >= 2 && art.video.currentTime >= 0.1 && typeof height === 'number' && height > 0) reportQuality(height);
     };
     art.on('video:loadedmetadata', reportVideoHeight);
     art.on('video:canplay', reportVideoHeight);
@@ -713,16 +844,21 @@ export function PlayerShell({
       mediaHealthyRef.current = false;
       // 起播阶段的 video 元素级错误（MSE/解码偶发失败）：重建一次播放链路自愈，
       // 而不是直接钉死错误遮罩——重建后视频轨重新 append，黑屏有声即可解除
-      if (!playbackStartedRef.current && !videoErrorRetryUsedRef.current) {
-        videoErrorRetryUsedRef.current = true;
+      const failedRoute = currentPlaybackRouteRef.current;
+      if (!playbackStartedRef.current && !videoErrorFallbackRoutesRef.current.has(failedRoute)) {
+        videoErrorFallbackRoutesRef.current.add(failedRoute);
         showHint('播放异常，正在重试...');
-        setupHls(art.video, currentMediaUrlRef.current, true);
+        const p = propsRef.current;
+        const nextRoute: PlaybackRoute = failedRoute === 'direct' && p.videoCorsApiKey && normalizeCorsApiBase(p.videoCorsApiUrl) ? 'corsapi' : 'proxy';
+        setupHls(art.video, playbackUrl(p.url, nextRoute, p.sourceReferer, p.videoCorsApiUrl), nextRoute !== 'proxy');
         return;
       }
       setError('视频播放失败，请尝试其他视频源');
+      propsRef.current.onRequestSwitchSource?.('视频无法解码或当前线路不可用');
     });
     art.on('video:timeupdate', () => {
       const now = Date.now();
+      reportVideoHeight();
       if (now - lastSave > 5000) {
         lastSave = now;
         propsRef.current.onTimeUpdate?.(art.currentTime, art.duration);
@@ -1092,11 +1228,78 @@ export function PlayerShell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adFilter]);
 
+  // —— 画质增强滤镜：参数变化即时作用在原生 <video> 上 ——
+  useEffect(() => {
+    const video = artRef.current?.video as HTMLVideoElement | undefined;
+    if (!video) return;
+    video.style.filter = buildVideoFilterCss(videoEnhance, sharpenFilterId);
+  }, [videoEnhance, sharpenFilterId]);
+
+  const handleSelectHlsLevel = (levelIndex: number) => {
+    const hls = hlsRef.current;
+    if (!hls) return;
+    hls.currentLevel = levelIndex;
+    setSelectedLevel(levelIndex);
+    const chosen = hlsLevels.find((l) => l.index === levelIndex);
+    showHint(levelIndex === -1 ? '清晰度：自动' : `已切换清晰度：${chosen?.label ?? ''}`);
+  };
+
+  const enhanceActive = isEnhanceActive(videoEnhance);
+
   return (
     <div className="relative w-full h-full">
+      {videoEnhance.sharpness > 0 && (
+        <svg aria-hidden="true" className="pointer-events-none absolute h-0 w-0 overflow-hidden">
+          <defs>
+            <filter id={sharpenFilterId} colorInterpolationFilters="sRGB">
+              <feConvolveMatrix
+                order="3"
+                preserveAlpha="true"
+                kernelMatrix={buildSharpenMatrix(videoEnhance.sharpness)}
+              />
+            </filter>
+          </defs>
+        </svg>
+      )}
       <div ref={containerRef} className="vod-player w-full h-full" style={{ WebkitTouchCallout: 'none' }} />
+      {p2pEnabled && (
+        <span className="pointer-events-none absolute right-3 top-3 rounded-md bg-black/55 px-2 py-1 text-[10px] text-white/70">
+          {p2pPeers > 0 ? `P2P · ${p2pPeers} 个节点` : 'P2P · 当前使用 HTTP'}
+        </span>
+      )}
       {danmakuControlHost && createPortal(danmakuControls, danmakuControlHost)}
+      {enhanceControlHost &&
+        createPortal(
+          <button
+            type="button"
+            className="dm-control w-8"
+            aria-label="画质与增强"
+            aria-pressed={enhanceActive}
+            aria-haspopup="dialog"
+            aria-expanded={enhanceOpen}
+            title="画质与增强"
+            onClick={() => onEnhanceOpenChange?.(!enhanceOpen)}
+          >
+            <Icon
+              name="sparkles"
+              className={enhanceActive ? 'size-4 text-sky-300' : 'size-4 text-white/85'}
+            />
+          </button>,
+          enhanceControlHost
+        )}
       {panelHost && danmakuPanel && createPortal(danmakuPanel, panelHost)}
+      {panelHost &&
+        enhanceOpen &&
+        createPortal(
+          <VideoEnhancePanel
+            hlsLevels={hlsLevels}
+            selectedLevel={selectedLevel}
+            activeHeight={activeHeight}
+            onSelectLevel={handleSelectHlsLevel}
+            onClose={() => onEnhanceOpenChange?.(false)}
+          />,
+          panelHost
+        )}
       {showPoster && !error && (
         <div
           className="absolute inset-0 bg-black pointer-events-none"

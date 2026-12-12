@@ -1,27 +1,34 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Artplayer from 'artplayer';
 import Hls, { type HlsConfig } from 'hls.js';
 import { Spinner } from './states';
 import { prefersTouchPointer } from '@/lib/touch-pointer';
 import { ART_DEFAULT_CONTROL_HIDE_MS, TOUCH_CONTROL_HIDE_MS } from '@/lib/control-hide';
 import { attachVolumeBoost, type VolumeBoostHandle } from '@/lib/volume-boost';
+import { useAppStore } from '@/lib/store';
+import {
+  buildSharpenMatrix,
+  buildVideoFilterCss,
+  pickHighestLevelIndex,
+} from '@/lib/video-enhance';
+
+const STREAM_PROXY_PREFIX = '/api/live/stream';
+const STREAM_PROXY_BASE = '/api/live/stream?url=';
+
+function proxyUrl(url: string): string {
+  return STREAM_PROXY_BASE + encodeURIComponent(url);
+}
 
 /**
  * 直播播放器：与点播 player-shell 完全独立。
  * - 引擎分发：.m3u8 → hls.js（直播参数）；.flv → mpegts.js（动态加载，按需 ~150KB）；
  *   mp4/webm 等原生容器 → <video> 直接播放；
- * - 无扩展名的地址（如 /channel/xxx?token=...）默认按 HLS 处理，
- *   HLS 直连与代理均失败后**回退原生播放**一次（覆盖"内容是 MP4 却无 .m3u8 后缀"的源）；
- * - 每级直连失败自动切换到 /api/live/stream 代理通道重试一次；
+ * - 无扩展名的地址（如 /channel/xxx?token=...）默认按 HLS 处理，失败后尝试原生播放；
+ * - 默认由浏览器直连；直连失败时仅在用户启用设置后回退本站代理；
  * - 直播态 UI：无进度条、无倍速、无截图、无连播。
  */
-
-/** 代理地址前缀（新旧形式 /api/live/stream/… 与 /api/live/stream?url=… 的共同前缀，用于防二次代理） */
-const STREAM_PROXY_PREFIX = '/api/live/stream';
-/** 代理地址（查询串形式：路径里的 %2F 会被 EdgeOne 等网关归一化，查询串不受影响） */
-const STREAM_PROXY_BASE = '/api/live/stream?url=';
 
 export function isFlvUrl(url: string): boolean {
   return /\.flv(\?|$)/i.test(url);
@@ -38,12 +45,8 @@ function engineOf(url: string): Engine {
   return 'hls';
 }
 
-function proxyUrl(url: string): string {
-  return STREAM_PROXY_BASE + encodeURIComponent(url);
-}
-
 interface LivePlayerProps {
-  /** 上游直播流地址（直连优先，失败自动走代理） */
+  /** 上游直播流地址（由观看者浏览器直接请求） */
   url: string;
   title: string;
   /** 上一台/下一台：传入时注册为播放器控制条按钮（全屏内也可操作） */
@@ -76,6 +79,16 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
   // 创建实例的 effect 不依赖 volumeBoost（换台才重建），起播回调靠这个 ref 读最新设置
   const volumeBoostSettingRef = useRef(volumeBoost);
   volumeBoostSettingRef.current = volumeBoost;
+  const videoEnhance = useAppStore((s) => s.videoEnhance);
+  const preferHighestQuality = useAppStore((s) => s.preferHighestQuality);
+  const liveProxyFallback = useAppStore((s) => s.liveProxyFallback);
+  const videoEnhanceRef = useRef(videoEnhance);
+  videoEnhanceRef.current = videoEnhance;
+  const preferHighestRef = useRef(preferHighestQuality);
+  preferHighestRef.current = preferHighestQuality;
+  const liveProxyFallbackRef = useRef(liveProxyFallback);
+  liveProxyFallbackRef.current = liveProxyFallback;
+  const sharpenFilterId = `libretv-live-sharpen-${useId().replace(/:/g, '')}`;
 
   // url 变化即换台：显示频道名 2.5s
   useEffect(() => {
@@ -122,8 +135,8 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
 
     /**
      * 原生播放：mp4/webm 等容器交给 <video> 直接播放。
-     * 也作为 HLS 两级都失败后的兜底——覆盖"地址没有 .m3u8 后缀但内容其实是 MP4"的源。
-     * 直连失败（CORS/混合内容）时再走一次代理。
+     * 也作为 HLS 失败后的兜底——覆盖"地址没有 .m3u8 后缀但内容其实是 MP4"的源。
+     * 播放始终由浏览器请求源站，不通过本站服务端转发。
      */
     const setupNative = (
       video: HTMLVideoElement,
@@ -136,8 +149,8 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
         video.removeEventListener('error', onError);
         nativeCleanup = null;
         if (disposed || destroyed) return;
-        if (allowProxyFallback && !mediaUrl.startsWith(STREAM_PROXY_PREFIX)) {
-          showHint('直连失败，改用代理重试...');
+        if (allowProxyFallback && liveProxyFallbackRef.current && !mediaUrl.startsWith(STREAM_PROXY_PREFIX)) {
+          showHint('浏览器直连失败，改用本站代理重试...');
           setupNative(video, proxyUrl(url), false, failMessage);
           return;
         }
@@ -167,12 +180,18 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
         manifestLoadingRetryDelay: 1000,
         fragLoadingMaxRetry: 4,
         fragLoadingRetryDelay: 800,
+        abrEwmaDefaultEstimate: preferHighestRef.current ? 5_000_000 : 2_000_000,
+        capLevelToPlayerSize: false,
       };
       const hls = new Hls(hlsConfig);
       hlsRef.current = hls;
       hls.loadSource(mediaUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, manifestData) => {
+        if (preferHighestRef.current && hls.levels.length > 1) {
+          const bestIndex = pickHighestLevelIndex(hls.levels);
+          if (bestIndex >= 0) hls.currentLevel = bestIndex;
+        }
         // H.265 检测：大量国内 IPTV 源为 HEVC 编码，Chromium 内核通常无法软解
         const videoCodecs = (manifestData.levels || []).map((l) => l.videoCodec || '').join(',');
         if (/hvc1|hev1|hevc/i.test(videoCodecs)) {
@@ -199,19 +218,14 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
           return;
         }
         if (!playbackStarted) {
-          if (
-            stage === 'direct' &&
-            !mediaUrl.startsWith(STREAM_PROXY_PREFIX) &&
-            (data.details === 'manifestLoadError' || data.type === Hls.ErrorTypes.NETWORK_ERROR)
-          ) {
-            showHint('直连失败，改用代理重试...');
-            // 直播 manifest 重写需要本站前缀，交给代理通道
+          if (stage === 'direct' && liveProxyFallbackRef.current && (data.details === 'manifestLoadError' || data.type === Hls.ErrorTypes.NETWORK_ERROR)) {
+            showHint('浏览器直连失败，改用本站代理重试...');
             setupHls(video, proxyUrl(url), 'proxy');
             return;
           }
-          // HLS 直连与代理均失败：可能是"无 .m3u8 后缀但内容是 MP4"的源，回退原生播放
-          showHint('HLS 解析失败，尝试原生播放...');
-          setupNative(video, url, true, `直播流加载失败${codeHint}，可能该频道已失效，请尝试其他频道`);
+          // 可能是"无 .m3u8 后缀但内容其实是 MP4"的源，尝试浏览器原生播放。
+          showHint('HLS 解析失败，尝试浏览器原生播放...');
+          setupNative(video, url, true, `直播流加载失败${codeHint}，源站可能已失效或不允许浏览器跨域播放，请尝试其他频道`);
           return;
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -264,12 +278,12 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       player.load();
       player.on(Mpegts.Events.ERROR, (errType: string) => {
         if (disposed || destroyed) return;
-        if (!playbackStarted && allowProxyFallback && !mediaUrl.startsWith(STREAM_PROXY_PREFIX)) {
-          showHint('直连失败，改用代理重试...');
+        if (!playbackStarted && allowProxyFallback && liveProxyFallbackRef.current && !mediaUrl.startsWith(STREAM_PROXY_PREFIX)) {
+          showHint('浏览器直连失败，改用本站代理重试...');
           void setupFlv(video, proxyUrl(url), false);
           return;
         }
-        setError(`直播流加载失败（${errType}），请尝试其他频道`);
+        setError(`直播流加载失败（${errType}），源站可能不允许浏览器跨域播放；请尝试其他频道`);
       });
       player.play().catch(() => {});
     };
@@ -326,7 +340,7 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       backdrop: true,
       playsInline: true,
       airplay: true,
-      theme: '#2563eb',
+      theme: '#38bdf8',
       controls,
       lang: navigator.language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en',
       moreVideoAttr: { playsInline: true },
@@ -343,6 +357,9 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       },
     });
     artRef.current = art;
+    if (art.video) {
+      art.video.style.filter = buildVideoFilterCss(videoEnhanceRef.current, sharpenFilterId);
+    }
     art.on('video:loadedmetadata', () => {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -409,8 +426,28 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
     }
   }, [volumeBoost]);
 
+  // —— 画质增强滤镜：与点播共享同一套本地增强参数 ——
+  useEffect(() => {
+    const video = artRef.current?.video as HTMLVideoElement | undefined;
+    if (!video) return;
+    video.style.filter = buildVideoFilterCss(videoEnhance, sharpenFilterId);
+  }, [videoEnhance, sharpenFilterId]);
+
   return (
     <div className="relative w-full h-full">
+      {videoEnhance.sharpness > 0 && (
+        <svg aria-hidden="true" className="pointer-events-none absolute h-0 w-0 overflow-hidden">
+          <defs>
+            <filter id={sharpenFilterId} colorInterpolationFilters="sRGB">
+              <feConvolveMatrix
+                order="3"
+                preserveAlpha="true"
+                kernelMatrix={buildSharpenMatrix(videoEnhance.sharpness)}
+              />
+            </filter>
+          </defs>
+        </svg>
+      )}
       <div ref={containerRef} className="w-full h-full" />
       {/* 起播前的品牌占位图 */}
       {showPoster && !error && (

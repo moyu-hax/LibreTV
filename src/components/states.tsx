@@ -12,8 +12,8 @@ import { Icon, type IconName } from './icon';
 
 const SPINNER_SIZE = {
   sm: 'w-4 h-4 border-2',
-  md: 'w-8 h-8 border-4',
-  lg: 'w-9 h-9 border-4',
+  md: 'w-7 h-7 border-[3px]',
+  lg: 'w-9 h-9 border-[3px]',
 } as const;
 
 export function Spinner({
@@ -69,11 +69,18 @@ export function EmptyState({
     return <p className={cn('text-center text-xs text-faint py-6', className)}>{title}</p>;
   }
   return (
-    <div className={cn('border border-dashed border-line rounded-lg p-6 text-center', className)}>
-      <Icon name={icon} className="w-6 h-6 mx-auto text-faint mb-2" />
-      <p className="text-sm text-muted">{title}</p>
-      {description && <p className="text-xs text-faint mt-1 leading-relaxed">{description}</p>}
-      {action && <div className="mt-3 flex items-center justify-center gap-2">{action}</div>}
+    <div
+      className={cn(
+        'border border-dashed border-line/80 bg-card/50 rounded-2xl p-8 text-center',
+        className
+      )}
+    >
+      <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-chip border border-line/70 flex items-center justify-center text-muted">
+        <Icon name={icon} className="w-5 h-5" />
+      </div>
+      <p className="text-sm font-medium text-content">{title}</p>
+      {description && <p className="text-xs text-muted mt-1.5 max-w-sm mx-auto leading-relaxed">{description}</p>}
+      {action && <div className="mt-4 flex items-center justify-center gap-2">{action}</div>}
     </div>
   );
 }

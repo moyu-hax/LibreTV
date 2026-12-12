@@ -78,22 +78,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 items-center pointer-events-none">
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 items-center pointer-events-none px-4 w-full max-w-md">
         {items.map((t) => (
           <div
             key={t.id}
             // 读屏可见：错误用 alert（立即朗读），其余用 status（礼貌播报）
             role={t.type === 'error' ? 'alert' : 'status'}
             className={cn(
-              'px-4 py-2.5 rounded-lg shadow-lg text-white text-sm max-w-md animate-slide-up',
+              'px-4 py-2.5 rounded-xl shadow-xl ring-1 ring-white/15 text-white text-sm max-w-full animate-slide-up backdrop-blur-md',
               'flex items-center gap-3 pointer-events-auto',
               TYPE_STYLES[t.type]
             )}
           >
-            <span>{t.message}</span>
+            <span className="leading-snug">{t.message}</span>
             {t.action && (
               <button
-                className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80 transition-opacity"
+                className="shrink-0 rounded-md bg-white/15 px-2 py-0.5 text-xs font-medium hover:bg-white/25 transition-colors"
                 onClick={() => {
                   dismiss(t.id);
                   t.action?.onClick();

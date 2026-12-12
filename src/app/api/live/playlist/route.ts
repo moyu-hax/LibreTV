@@ -3,7 +3,7 @@ import { guardRequest, jsonError } from '@/lib/api-guard';
 import { checkLiveUrlAllowed } from '@/lib/ssrf';
 import { fetchUpstream } from '@/lib/fetch-utils';
 import { getLiveCache, setLiveCache } from '@/lib/live-cache';
-import { parseM3u } from '@/lib/m3u-parser';
+import { parseLivePlaylist } from '@/lib/m3u-parser';
 import type { LivePlaylistResponse } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -13,12 +13,6 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 
 function cacheKey(url: string): string {
   return `live:playlist:${url}`;
-}
-
-function extractPlaylistName(content: string): string | undefined {
-  const m = content.match(/^#PLAYLIST:(.+)$/m);
-  const name = m?.[1]?.trim();
-  return name || undefined;
 }
 
 /** 反序列化为 M3U 文本（订阅导出用） */
@@ -78,11 +72,14 @@ export async function GET(req: Request) {
       return jsonError(`订阅地址请求失败: ${err instanceof Error ? err.message : '未知错误'}`, 502);
     }
 
-    const channels = parseM3u(text, url);
-    const groups = [...new Set(channels.map((c) => c.group).filter((g): g is string => Boolean(g)))].sort(
-      (a, b) => a.localeCompare(b, 'zh')
-    );
-    playlist = { name: extractPlaylistName(text), channels, groups };
+    if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(text)) {
+      return jsonError('订阅地址返回了网页而不是直播列表，源站可能拒绝了当前请求', 422);
+    }
+
+    playlist = parseLivePlaylist(text, url);
+    if (playlist.channels.length === 0) {
+      return jsonError('订阅内容没有解析到频道，请确认返回的是 M3U 或“频道名,地址”TXT 列表，且播放地址使用 HTTP/HTTPS', 422);
+    }
     setLiveCache(cacheKey(url), playlist, CACHE_TTL_MS, text.length);
   }
 

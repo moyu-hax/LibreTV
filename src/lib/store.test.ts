@@ -8,7 +8,7 @@ vi.mock('./db', () => ({
   saveLiveProbeResults: vi.fn(async () => {}),
 }));
 
-import { isInDisabledSubscription, isSourceDisabled, keyBelongsToSubscription, SOURCE_DISABLE_LADDER, subKeyPrefix, useAppStore } from './store';
+import { allLiveSources, isInDisabledSubscription, keyBelongsToSubscription, subKeyPrefix, useAppStore } from './store';
 import type { SourceConfig } from './types';
 
 const store = () => useAppStore.getState();
@@ -25,6 +25,8 @@ beforeEach(() => {
     liveFavorites: [],
     liveRecent: [],
     yellowFilter: false,
+    playbackBufferMode: 'max',
+    danmaku: { enabled: true, visible: true, antiOverlap: true, fontSize: 25, opacity: 0.8, speed: 5, marginTop: 0, marginBottom: 50, modes: [0, 1, 2] },
     skipMarks: {},
   });
 });
@@ -68,6 +70,19 @@ describe('subKeyPrefix / keyBelongsToSubscription', () => {
 });
 
 describe('订阅同步的 store 语义', () => {
+  it('直播源保存获取方式；旧式与新导入源默认代理，重新同步保留用户选择', () => {
+    const url = 'https://live.example.com/list.m3u';
+    store().applySubscriptionLive('https://sub.example.com/list.json', [{ name: '直播', url }]);
+    expect(store().liveSubscriptions[0].fetchMode).toBe('proxy');
+
+    store().updateLiveSubscription(url, { fetchMode: 'direct' });
+    store().applySubscriptionLive('https://sub.example.com/list.json', [{ name: '直播', url }]);
+    expect(allLiveSources({ liveEnvSources: [], liveSubscriptions: store().liveSubscriptions })[0].fetchMode).toBe('direct');
+
+    store().addLiveSubscription('https://manual.example.com/list.m3u', '手动');
+    expect(store().liveSubscriptions[1].fetchMode).toBe('proxy');
+  });
+
   it('同步导入点播源并自动勾选；再次同步整体替换', () => {
     const url = 'https://a.example.com/list.json';
     expect(store().applySubscriptionSources(url, list(['https://x/api.php/provide/vod', 'https://y/api.php/provide/vod']))).toBe(2);
@@ -274,81 +289,32 @@ describe('可撤销删除与订阅同步状态', () => {
   });
 });
 
-describe('点播源自动停用阶梯', () => {
+describe('点播源健康度记录', () => {
   const fail = (key: string) => ({ sourceKey: key, ok: false, error: '超时', list: [] });
   const okOutcome = (key: string) => ({ sourceKey: key, ok: true, ms: 12, list: [] });
-  /** 连续两次搜索失败（每次搜索各记录一次），返回两次调用产生的停用事件合集 */
-  const failTwice = (key: string) => [
-    ...store().recordSourceHealth([fail(key)]),
-    ...store().recordSourceHealth([fail(key)]),
-  ];
-  /** 模拟停用到期：把截止时间挪到过去 */
-  const expire = (key: string) => {
-    const entry = store().sourceHealth[key];
-    useAppStore.setState({
-      sourceHealth: { ...store().sourceHealth, [key]: { ...entry, disabledUntil: Date.now() - 1 } },
-    });
-  };
 
   beforeEach(() => useAppStore.setState({ sourceHealth: {} }));
 
-  it('达到阈值才停用，首次为 30 分钟', () => {
-    expect(store().recordSourceHealth([fail('a')])).toEqual([]);
-    expect(isSourceDisabled(store(), 'a')).toBe(false);
-
-    const events = failTwice('a');
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ key: 'a', level: 1, permanent: false, ttlMs: SOURCE_DISABLE_LADDER[0] });
-    expect(isSourceDisabled(store(), 'a')).toBe(true);
+  it('连续失败只记录健康度，不返回停用事件', () => {
+    expect(store().recordSourceHealth([fail('a')])).toBeUndefined();
+    store().recordSourceHealth([fail('a')]);
+    expect(store().sourceHealth.a).toMatchObject({ ok: false, failStreak: 2, error: '超时' });
   });
 
-  it('到期恢复后再次连续失败 → 升级为 24 小时', () => {
-    failTwice('a');
-    expire('a');
-    // 到期即恢复参与搜索（懒判断，无需清理标记）
-    expect(isSourceDisabled(store(), 'a')).toBe(false);
-
-    const events = failTwice('a');
-    expect(events[0]).toMatchObject({ level: 2, permanent: false, ttlMs: SOURCE_DISABLE_LADDER[1] });
-  });
-
-  it('阶梯用尽 → 长期停用，不随到期恢复，须手动清除', () => {
-    failTwice('a');
-    expire('a');
-    failTwice('a');
-    expire('a');
-    const events = failTwice('a');
-    expect(events[0]).toMatchObject({ level: 3, permanent: true });
-    expect(events[0].ttlMs).toBeUndefined();
-
-    // 即便把停用时间挪到过去也不会自动恢复
-    expire('a');
-    expect(isSourceDisabled(store(), 'a')).toBe(true);
-
-    store().clearSourceHealth('a');
-    expect(isSourceDisabled(store(), 'a')).toBe(false);
-  });
-
-  it('成功一次降一级：偶发抽风的源不会一路升到长期停用', () => {
-    failTwice('a'); // 第 1 级
-    expire('a');
-    failTwice('a'); // 第 2 级
-    expire('a');
-
+  it('成功会把连续失败次数清零', () => {
+    store().recordSourceHealth([fail('a'), fail('a')]);
     store().recordSourceHealth([okOutcome('a')]);
-    expect(store().sourceHealth['a'].disableCount).toBe(1);
-
-    const events = failTwice('a');
-    expect(events[0]).toMatchObject({ level: 2, permanent: false });
+    expect(store().sourceHealth.a).toMatchObject({ ok: true, failStreak: 0, ms: 12 });
   });
 
-  it('成功后立即清除停用标记与失败连击', () => {
-    failTwice('a');
-    expect(isSourceDisabled(store(), 'a')).toBe(true);
-
-    store().recordSourceHealth([okOutcome('a')]);
-    expect(isSourceDisabled(store(), 'a')).toBe(false);
-    expect(store().sourceHealth['a'].failStreak).toBe(0);
+  it('健康度记录不会改变用户勾选状态，源仍可继续参与搜索', () => {
+    useAppStore.setState({
+      customAPIs: [{ key: 'a', name: 'A', url: 'https://a.example.com/api.php/provide/vod' }],
+      selectedKeys: ['a'],
+    });
+    store().recordSourceHealth([fail('a'), fail('a'), fail('a')]);
+    expect(store().selectedKeys).toEqual(['a']);
+    expect(store().sourceHealth.a.failStreak).toBe(3);
   });
 });
 
@@ -536,7 +502,33 @@ describe('音量放大设置项', () => {
   });
 });
 
+describe('播放缓冲模式', () => {
+  it('新用户默认强力缓冲，并可保存用户选择', () => {
+    expect(store().playbackBufferMode).toBe('max');
+    store().updateSettings({ playbackBufferMode: 'standard' });
+    expect(store().playbackBufferMode).toBe('standard');
+  });
+
+  it('v16 配置迁移到强力缓冲默认值', async () => {
+    const { migrate } = useAppStore.persist.getOptions();
+    expect(await migrate!({}, 16)).toMatchObject({ playbackBufferMode: 'max' });
+  });
+});
+
+describe('CORSAPI 部署默认值迁移', () => {
+  it('旧版本已有 Worker 配置视为用户设置，新部署默认不覆盖', async () => {
+    const { migrate } = useAppStore.persist.getOptions();
+    expect(await migrate!({ videoCorsApiUrl: 'https://local.example', videoCorsApiKey: 'local-key' }, 17))
+      .toMatchObject({ videoCorsApiTouched: true });
+    expect(await migrate!({}, 17)).toMatchObject({ videoCorsApiTouched: false });
+  });
+});
+
 describe('弹幕偏好迁移', () => {
+  it('新用户默认开启弹幕', () => {
+    expect(store().danmaku.enabled).toBe(true);
+  });
+
   it('v9 补齐可见性、弹幕类型和留白，同时保留既有设置', async () => {
     const old = { enabled: true, opacity: 0.6, speed: 3, fontSize: 30 };
     const { migrate, partialize } = useAppStore.persist.getOptions();
@@ -579,5 +571,18 @@ describe('底部细进度条设置项', () => {
     expect(store().doubanCategories).toEqual(categories);
     expect(options.partialize(store()).doubanCategories).toEqual(categories);
     store().updateSettings({ doubanCategories: [] });
+  });
+});
+
+describe('直播播放流量设置项', () => {
+  it('本站直播代理回退默认关闭，且可持久化用户选择', () => {
+    const options = useAppStore.persist.getOptions() as unknown as {
+      partialize: (s: unknown) => Record<string, unknown>;
+    };
+    expect(store().liveProxyFallback).toBe(false);
+    expect(options.partialize(store()).liveProxyFallback).toBe(false);
+    store().updateSettings({ liveProxyFallback: true });
+    expect(options.partialize(store()).liveProxyFallback).toBe(true);
+    store().updateSettings({ liveProxyFallback: false });
   });
 });
